@@ -254,6 +254,9 @@ class TextMode(BaseMode):
                       f"{len(parsed_osm['buildings'])} buildings, "
                       f"{len(parsed_osm['water'])} water, "
                       f"{len(parsed_osm['green'])} green")
+                # GBA 只补 OSM 缺的楼 (本地瓦片缺失/失败都跳过, 不影响烘焙)
+                from ..clients.gba import supplement_osm_with_gba
+                supplement_osm_with_gba(parsed_osm, bbox, config=self.config)
             else:
                 print("[text] OSM query 失败, fallback 旧网格化 (只画 path)")
         else:

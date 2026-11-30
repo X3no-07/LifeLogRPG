@@ -56,6 +56,9 @@ tools/godot/
 exports/*
 !exports/.gitkeep
 
+# GBA 楼轮廓瓦片 (171MB+, 本地缓存, 不入库; 见 baker/clients/gba.py)
+/data/
+
 # Python 缓存
 __pycache__/
 *.pyc
