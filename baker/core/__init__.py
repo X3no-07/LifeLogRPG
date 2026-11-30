@@ -10,6 +10,7 @@ from .gridifier import (
 from .time_scale import apply_time_scale
 from .tiling import (
     slice_around_path,
+    grid_size_for_slice,
     lnglat_to_grid_cell,
     meters_per_degree,
     PointLL,
@@ -21,6 +22,6 @@ __all__ = [
     "polyline_to_points", "points_to_grid", "build_grid_from_waypoints", "bresenham_line",
     "osm_to_grid",
     "apply_time_scale",
-    "slice_around_path", "lnglat_to_grid_cell", "meters_per_degree",
+    "slice_around_path", "grid_size_for_slice", "lnglat_to_grid_cell", "meters_per_degree",
     "PointLL", "Bbox",
 ]

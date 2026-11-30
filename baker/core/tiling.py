@@ -37,14 +37,34 @@ def meters_per_degree(lat: float) -> Tuple[float, float]:
     return m_per_lat, m_per_lng
 
 
+def grid_size_for_slice(size_m: Tuple[float, float],
+                        long_side: int = 320) -> Tuple[int, int]:
+    """切片米制尺寸 -> 格子尺寸 (w, h)。
+    长边固定 long_side 格 (默认 320), 短边按米制长宽比算, 四舍五入取整。
+    保证格子是正方形 (东西/南北每格米数相等), 楼不再南北拉伸。
+    size_m: (h_m, w_m)。东西向长的切片 -> (320, 短); 南北向长的 -> (短, 320);
+    正方形切片 -> (320, 320)。退化尺寸 (<=0) 回退 (long_side, long_side)。"""
+    h_m, w_m = size_m
+    if h_m <= 0 or w_m <= 0:
+        return (long_side, long_side)
+    aspect = max(w_m, h_m) / min(w_m, h_m)
+    short = max(1, int(round(long_side / aspect)))
+    if w_m >= h_m:
+        return (long_side, short)
+    return (short, long_side)
+
+
 def slice_around_path(path: List[PointLL], radius_m: float = 800.0,
-                       pad_ratio: float = 0.10) -> dict:
+                      pad_ratio: float = 0.10,
+                      grid_long_side: int = 320) -> dict:
     """输入路径点 (lng, lat) 列表, 输出切片
     返回 {
       'bbox': (min_lat, min_lng, max_lat, max_lng),  # OSM 用的格式
       'center': (lng, lat),
       'radius_m': radius_m,
       'size_m': (h_m, w_m),   # bbox 对应米数
+      'grid_size': (w, h),    # 格子尺寸: 长边 grid_long_side 格,
+                              # 短边按米制长宽比算 (格子正方形, 不拉伸)
     }
     算法:
       1. 算 path 的 bbox (确保 path 在 bbox 内)
@@ -99,6 +119,7 @@ def slice_around_path(path: List[PointLL], radius_m: float = 800.0,
         "radius_m": radius_m,
         "padding_m": padding_m,
         "size_m": (h_m, w_m),
+        "grid_size": grid_size_for_slice((h_m, w_m), grid_long_side),
     }
 
 

@@ -190,27 +190,29 @@ def match_buildings(buildings, blob_id, grid, W, H):
 
 
 # ---- drawing one vector building ----
-def _draw_facade(dr, a, b, depth, wall, trim, palace):
-    """Extrude one roof edge toward the viewer and shade the ground below it."""
+def _draw_facade(dr, a, b, depth, wall, trim, palace, u=1.0):
+    """Extrude one roof edge toward the viewer and shade the ground below it.
+    u: 像素缩放系数 (= 瓦片尺寸 / 16)。超采样渲染时 draw_building 传 u>1,
+    立面、窗格跟着放大, 缩回后边缘才平滑; 1x 渲染 u=1, 行为不变。"""
     ax, ay = a
     bx, by = b
     dr.polygon([a, b, (bx, by + depth), (ax, ay + depth)], fill=wall)
-    dr.line([(ax, ay + depth + 2), (bx, by + depth + 2)],
-            fill=GROUND_SHADOW, width=3)
-    dr.line([(ax, ay + depth), (bx, by + depth)], fill=trim, width=2)
+    dr.line([(ax, ay + depth + 2 * u), (bx, by + depth + 2 * u)],
+            fill=GROUND_SHADOW, width=max(1, round(3 * u)))
+    dr.line([(ax, ay + depth), (bx, by + depth)], fill=trim, width=max(1, round(2 * u)))
 
     # These are decorative windows, not entrances on the real map.
-    if depth < 7:
+    if depth < 7 * u:
         return
-    bays = int(math.hypot(bx - ax, by - ay) // 18)
+    bays = int(math.hypot(bx - ax, by - ay) // (18 * u))
     for index in range(bays):
         t = (index + 0.5) / bays
         x = ax + (bx - ax) * t
         y = ay + (by - ay) * t + depth * 0.55
-        dr.rectangle((x - 3, y - 2, x + 3, y + 2),
+        dr.rectangle((x - 3 * u, y - 2 * u, x + 3 * u, y + 2 * u),
                      fill=trim if palace else WINDOW)
         if not palace:
-            dr.line([(x - 2, y - 1), (x + 2, y - 1)], fill=WINDOW_LT)
+            dr.line([(x - 2 * u, y - 1 * u), (x + 2 * u, y - 1 * u)], fill=WINDOW_LT)
 
 
 def draw_building(dr, pts, palette, palace, is_building, T, ridge=True):
@@ -225,6 +227,9 @@ def draw_building(dr, pts, palette, palace, is_building, T, ridge=True):
     base, lt, dk = palette
     wall = PALACE_WALL if palace else WALL
     trim = PALACE_WALL_DK if palace else WALL_DK
+    # u: 像素缩放系数 (= 瓦片尺寸 / 16)。调用方超采样时传 T=32, u=2,
+    # 立面、屋脊、描边跟着放大, 缩回后边缘平滑; 1x 渲染 u=1, 行为不变。
+    u = T / 16.0
     px = [(x * T, y * T) for x, y in pts]
     centre = _area_centroid(pts)
     edges = list(zip(pts, pts[1:] + pts[:1]))
@@ -245,8 +250,8 @@ def draw_building(dr, pts, palette, palace, is_building, T, ridge=True):
             continue
         pa = (a[0] * T, a[1] * T)
         pb = (b[0] * T, b[1] * T)
-        depth = max(3, round(T * 0.7 * ny))
-        _draw_facade(dr, pa, pb, depth, wall, trim, palace)
+        depth = max(3 * u, round(T * 0.7 * ny))
+        _draw_facade(dr, pa, pb, depth, wall, trim, palace, u)
     # roof: one flat polygon, no shingle grid, no seams
     dr.polygon(px, fill=base)
     # ridge: longest axis through the centroid, endpoints inside the roof.
@@ -264,9 +269,9 @@ def draw_building(dr, pts, palette, palace, is_building, T, ridge=True):
                 r0 = (centre[0] + d[0] * (t0 + m), centre[1] + d[1] * (t0 + m))
                 r1 = (centre[0] + d[0] * (t1 - m), centre[1] + d[1] * (t1 - m))
                 dr.line([(r0[0] * T, r0[1] * T), (r1[0] * T, r1[1] * T)],
-                        fill=lt, width=5)
+                        fill=lt, width=max(1, round(5 * u)))
     # outline
-    dr.line(px + [px[0]], fill=dk, width=3, joint="curve")
+    dr.line(px + [px[0]], fill=dk, width=max(1, round(3 * u)), joint="curve")
 
 
 # ---- one roof piece per building (the blob fix) ----
@@ -285,6 +290,7 @@ def draw_roof_piece(dr, pts, base, lt, dk, T):
     flat fill in the piece's own shade, outline, and a ridge line if
     the piece is big enough. No walls, doors or windows - the piece
     is part of a larger roof, not a freestanding house."""
+    u = T / 16.0
     px = [(x * T, y * T) for x, y in pts]
     centre = _area_centroid(pts)
     dr.polygon(px, fill=base)
@@ -298,8 +304,8 @@ def draw_roof_piece(dr, pts, base, lt, dk, T):
             r0 = (centre[0] + d[0] * (t0 + m), centre[1] + d[1] * (t0 + m))
             r1 = (centre[0] + d[0] * (t1 - m), centre[1] + d[1] * (t1 - m))
             dr.line([(r0[0] * T, r0[1] * T), (r1[0] * T, r1[1] * T)],
-                    fill=lt, width=5)
-    dr.line(px + [px[0]], fill=dk, width=3, joint="curve")
+                    fill=lt, width=max(1, round(5 * u)))
+    dr.line(px + [px[0]], fill=dk, width=max(1, round(3 * u)), joint="curve")
 
 
 def _is_hall_like(b):
@@ -603,13 +609,13 @@ def draw_under_patches(dr, cells, blob_cells, base, wall, dk, T):
             # wall band's inner half is 0.75 cell deep (see draw_building)
             dr.rectangle([x0, y0 + T // 4, x0 + T - 1, y0 + T - 1], fill=wall)
         if (x, y - 1) not in blob_cells:
-            dr.line([(x0, y0), (x0 + T - 1, y0)], fill=dk, width=3)
+            dr.line([(x0, y0), (x0 + T - 1, y0)], fill=dk, width=max(1, round(3 * T / 16)))
         if (x, y + 1) not in blob_cells:
-            dr.line([(x0, y0 + T - 1), (x0 + T - 1, y0 + T - 1)], fill=dk, width=3)
+            dr.line([(x0, y0 + T - 1), (x0 + T - 1, y0 + T - 1)], fill=dk, width=max(1, round(3 * T / 16)))
         if (x - 1, y) not in blob_cells:
-            dr.line([(x0, y0), (x0, y0 + T - 1)], fill=dk, width=3)
+            dr.line([(x0, y0), (x0, y0 + T - 1)], fill=dk, width=max(1, round(3 * T / 16)))
         if (x + 1, y) not in blob_cells:
-            dr.line([(x0 + T - 1, y0), (x0 + T - 1, y0 + T - 1)], fill=dk, width=3)
+            dr.line([(x0 + T - 1, y0), (x0 + T - 1, y0 + T - 1)], fill=dk, width=max(1, round(3 * T / 16)))
 
 
 # ---- blob outline tracing (problem 2) ----

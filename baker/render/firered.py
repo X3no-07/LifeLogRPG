@@ -713,9 +713,11 @@ def _enclosed_land_cells(grid, W, H, min_cells=6):
     return holes
 
 
-def _draw_water_sparkles(dr, water, W, H):
+def _draw_water_sparkles(dr, water, W, H, T=16):
     """水带波光: 开放水线沿线画短亮划线; 闭合水面里撒几条短亮划线。
-    确定性随机 (按水体序号取种子), 同一份输入出的图不变。"""
+    确定性随机 (按水体序号取种子), 同一份输入出的图不变。
+    T: 工作瓦片尺寸 (超采样时传 Tw=32); 像素常量按 T/16 缩放。"""
+    u = T / 16.0
     for wi, wseg in enumerate(water):
         pts = wseg["pts"]
         if wseg["closed"]:
@@ -729,7 +731,8 @@ def _draw_water_sparkles(dr, water, W, H):
                 cx, cy = rnd.choice(cells)
                 x0 = (cx + 0.2) * T
                 y0 = (cy + 0.5) * T
-                dr.line([(x0, y0), (x0 + 10, y0)], fill=C["water_lt"], width=3)
+                dr.line([(x0, y0), (x0 + 10 * u, y0)], fill=C["water_lt"],
+                        width=max(1, round(3 * u)))
         else:
             if len(pts) < 2:
                 continue
@@ -747,13 +750,13 @@ def _draw_water_sparkles(dr, water, W, H):
                 nx, ny = -uy, ux  # 法向
                 s = 0.0
                 while s < seg:
-                    if (acc + s) % 150 < 12 and rnd.random() < 0.6:
-                        off = rnd.uniform(-14, 14)
+                    if (acc + s) % (150 * u) < 12 * u and rnd.random() < 0.6:
+                        off = rnd.uniform(-14 * u, 14 * u)
                         cx0 = ax + ux * s + nx * off
                         cy0 = ay + uy * s + ny * off
-                        dr.line([(cx0 - 6, cy0), (cx0 + 6, cy0)],
-                                fill=C["water_lt"], width=3)
-                    s += 12
+                        dr.line([(cx0 - 6 * u, cy0), (cx0 + 6 * u, cy0)],
+                                fill=C["water_lt"], width=max(1, round(3 * u)))
+                    s += 12 * u
                 acc += seg
 
 
@@ -762,18 +765,37 @@ def _draw_water_sparkles(dr, water, W, H):
 # ---------------------------------------------------------------------------
 def render_firered_map(grid, building_heights=None, path=None, pois=None,
                        osm=None, bbox=None, output_path=None,
-                       start_name="", end_name=""):
+                       start_name="", end_name="", supersample=2):
     """画一张火红风地图, 返回 PIL Image (output_path 给了就同时存 PNG)。
     grid 为空时抛 ValueError; 其余输入缺失时降级画 (只按网格画, 不报错),
-    调用方 (baker) 负责兜底: 渲染失败不能丢 JSON。"""
+    调用方 (baker) 负责兜底: 渲染失败不能丢 JSON。
+    supersample: 超采样倍数 (默认 2)。矢量层按 2 倍分辨率画, 最后用
+    LANCZOS 缩回目标尺寸, 楼边 / 屋顶 / 红线不再是硬台阶; 底色瓦片是
+    16px 像素画, NEAREST 放大再缩回, 平色区不变、只平滑边缘。返回的图
+    永远是 W*16 x H*16, 跟以前一样大。"""
     if not grid or not grid[0]:
         raise ValueError("render_firered_map: empty grid")
     H, W = len(grid), len(grid[0])
+    SS = max(1, int(supersample))
+    Tw = T * SS  # 工作瓦片尺寸 (超采样时 32px/格)
     heights = building_heights or [[0] * W for _ in range(H)]
     path_pts = _norm_path(path)
     walk_pts = [(x, y) for x, y, t in path_pts if t in ("walking", "bicycling")]
     poi_list = _norm_pois(pois)
     tiles = _Tiles()
+    # 超采样瓦片缓存: 16px 瓦片 NEAREST 放到 Tw, 同一块只放一次
+    _scaled_tiles: dict = {}
+
+    def _paste_tile(dst_img, tile, gx, gy):
+        if SS == 1:
+            dst_img.paste(tile, (gx * T, gy * T))
+            return
+        key = id(tile)
+        big = _scaled_tiles.get(key)
+        if big is None:
+            big = tile.resize((Tw, Tw), Image.NEAREST)
+            _scaled_tiles[key] = big
+        dst_img.paste(big, (gx * Tw, gy * Tw))
 
     # OSM -> 矢量 sidecar (没 bbox 时跳过矢量层, 只按网格画)
     # grid_only: 完全没 OSM 时, 地面按网格自己的格值画 (草画草、路画路),
@@ -896,7 +918,7 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
             for _pts, _levels, _shade in _pieces[_bid]:
                 _pal, _is_pal = _poly_palette(_pts, _levels)
                 _base = tuple(max(0, min(255, v + _shade)) for v in _pal[0])
-                draw_roof_piece(dr, _pts, _base, _pal[1], _pal[2], T)
+                draw_roof_piece(dr, _pts, _base, _pal[1], _pal[2], Tw)
 
     def _draw_traced(dr):
         for _bid in sorted(traced_blobs):
@@ -909,25 +931,25 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
                 _spts, _slevels = _singles[_bid]
                 _spal, _sis_pal = _poly_palette(_spts, _slevels)
                 for (_bx, _by) in blobs[_bid]:
-                    dr.rectangle([_bx * T, _by * T,
-                                  _bx * T + T - 1, _by * T + T - 1],
+                    dr.rectangle([_bx * Tw, _by * Tw,
+                                  _bx * Tw + Tw - 1, _by * Tw + Tw - 1],
                                  fill=_spal[0])
-                draw_building(dr, _spts, _spal, _sis_pal, is_building, T)
+                draw_building(dr, _spts, _spal, _sis_pal, is_building, Tw)
                 continue
             _is_pal = _bid in palace_blobs
             _variant = 4 if _is_pal else (blobs[_bid][0][0] * 7 + blobs[_bid][0][1] * 13) % 4
             _band = max((heights[y][x] for x, y in blobs[_bid]), default=1)
             _pal = roof_palette(_variant, max(1, int(_band)), _is_pal)
             for _pts in traced_blobs[_bid]:
-                draw_building(dr, _pts, _pal, _is_pal, is_building, T,
+                draw_building(dr, _pts, _pal, _is_pal, is_building, Tw,
                               ridge=_bid not in _pieces)
             if _bid in under_cells:
                 _wall = (196, 48, 40) if _is_pal else C["wall"]
                 draw_under_patches(dr, under_cells[_bid], set(blobs[_bid]),
-                                   _pal[0], _wall, _pal[2], T)
+                                   _pal[0], _wall, _pal[2], Tw)
 
     # ---- 底图: 平铺瓦片 (路/水格先铺地面, 矢量层稍后盖上) ----
-    img = Image.new("RGB", (W * T, H * T))
+    img = Image.new("RGB", (W * Tw, H * Tw))
     for y in range(H):
         for x in range(W):
             v = grid[y][x]
@@ -985,7 +1007,7 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
             else:
                 grass_cells.add((x, y))
                 t = tiles.grass
-            img.paste(t, (x * T, y * T))
+            _paste_tile(img, t, x, y)
 
     # 草地 / 铺装整图纹理 (不按格子, 无方格感)
     _apply_texture(img, grass_cells, seed=20261126, strength=0.11)
@@ -996,7 +1018,7 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
     _draw_traced(_vb)
     for _bid, _cells in hole_cells.items():
         for _hx, _hy in _cells:
-            img.paste(ground_tile(_hx, _hy), (_hx * T, _hy * T))
+            _paste_tile(img, ground_tile(_hx, _hy), _hx, _hy)
     _draw_pieces(_vb)
 
     # 快照 (无水无路的干净图): 小楼 / 湖中岛被矢量水路盖住时从这里恢复
@@ -1006,30 +1028,30 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
     _wd0 = ImageDraw.Draw(img)
     for _polys, _cells in _water_blobs(grid, W, H):
         for _loop in _polys:
-            _wd0.polygon([(x * T, y * T) for x, y in _loop], fill=C["water"])
+            _wd0.polygon([(x * Tw, y * Tw) for x, y in _loop], fill=C["water"])
     for (_hx, _hy) in _enclosed_land_cells(grid, W, H):
-        img.paste(base_snapshot.crop((_hx * T, _hy * T,
-                                      (_hx + 1) * T, (_hy + 1) * T)),
-                  (_hx * T, _hy * T))
+        img.paste(base_snapshot.crop((_hx * Tw, _hy * Tw,
+                                      (_hx + 1) * Tw, (_hy + 1) * Tw)),
+                  (_hx * Tw, _hy * Tw))
 
     # ---- 矢量水 (OSM 水线 / 水面) + 波光; 多边形内环 (堤/岛) 从快照恢复 ----
     _wd = ImageDraw.Draw(img)
     for wseg in water:
-        _pts = [(x * T, y * T) for x, y in wseg["pts"]]
+        _pts = [(x * Tw, y * Tw) for x, y in wseg["pts"]]
         if wseg["closed"]:
             if len(_pts) >= 3:
-                _wd.line(_pts + [_pts[0]], fill=C["water"], width=2 * T, joint="curve")
+                _wd.line(_pts + [_pts[0]], fill=C["water"], width=2 * Tw, joint="curve")
                 _wd.polygon(_pts, fill=C["water"])
                 for _hole in wseg.get("holes", []) or []:
                     for (_hx, _hy) in polygon_grid_cells(_hole, W, H):
-                        img.paste(base_snapshot.crop((_hx * T, _hy * T,
-                                                      (_hx + 1) * T, (_hy + 1) * T)),
-                                  (_hx * T, _hy * T))
+                        img.paste(base_snapshot.crop((_hx * Tw, _hy * Tw,
+                                                      (_hx + 1) * Tw, (_hy + 1) * Tw)),
+                                  (_hx * Tw, _hy * Tw))
         else:
             if len(_pts) >= 2:
-                _wd.line(_pts, fill=C["water_dk"], width=2 * T + 4, joint="curve")
-                _wd.line(_pts, fill=C["water"], width=2 * T, joint="curve")
-    _draw_water_sparkles(_wd, water, W, H)
+                _wd.line(_pts, fill=C["water_dk"], width=2 * Tw + 4 * SS, joint="curve")
+                _wd.line(_pts, fill=C["water"], width=2 * Tw, joint="curve")
+    _draw_water_sparkles(_wd, water, W, H, Tw)
 
     # ---- 矢量路 (近路线的 + 主干道, 并道, 桥面盖水) ----
     water_lines = []
@@ -1044,17 +1066,17 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
     for _road in roads:
         if len(_road["pts"]) < 2:
             continue
-        _w = max(6, _road["w"] * T)
-        _bridge_w = max(_w, 2 * T + 12)
+        _w = max(6 * SS, _road["w"] * Tw)
+        _bridge_w = max(_w, 2 * Tw + 12 * SS)
         for _run, _is_bridge in _bridge_runs(_road["pts"], water_lines):
-            _pp = [(x * T, y * T) for x, y in _run]
+            _pp = [(x * Tw, y * Tw) for x, y in _run]
             if len(_pp) < 2:
                 continue
             _rw = _bridge_w if _is_bridge else _w
-            _rd.line(_pp, fill=C["road_edge"], width=_rw + 4, joint="curve")
+            _rd.line(_pp, fill=C["road_edge"], width=_rw + 4 * SS, joint="curve")
             _rd.line(_pp, fill=C["road"], width=_rw, joint="curve")
             if _rw >= 24:
-                _dashed(_rd, _pp, C["road_line"], 2)
+                _dashed(_rd, _pp, C["road_line"], 2 * SS, dash=9 * SS, gap=9 * SS)
 
     # 矢量层漏掉的水格 (OSM 水线没盖到的边角) 平铺补蓝, 楼第二遍会再盖回来。
     # 只补矢量水 2 格以外的格子: 水线本身 2 格宽, 贴线的水格只是线画偏了
@@ -1074,10 +1096,10 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
         for x in range(W):
             if grid[y][x] != WATER or _wmpx[x, y]:
                 continue
-            cxp, cyp = x * T + T // 2, y * T + T // 2
+            cxp, cyp = x * Tw + Tw // 2, y * Tw + Tw // 2
             r, g, b = img.getpixel((cxp, cyp))
             if abs(r - 56) + abs(g - 118) + abs(b - 214) > 90:
-                _rd.rectangle([x * T, y * T, (x + 1) * T - 1, (y + 1) * T - 1],
+                _rd.rectangle([x * Tw, y * Tw, (x + 1) * Tw - 1, (y + 1) * Tw - 1],
                               fill=C["water"])
 
     # ---- 矢量楼第二遍 (路 / 水盖住的楼画回来) ----
@@ -1087,20 +1109,20 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
         if _bid in traced_blobs:
             continue
         for (_sx, _sy) in _cells:
-            img.paste(base_snapshot.crop((_sx * T, _sy * T,
-                                          (_sx + 1) * T, (_sy + 1) * T)),
-                      (_sx * T, _sy * T))
+            img.paste(base_snapshot.crop((_sx * Tw, _sy * Tw,
+                                          (_sx + 1) * Tw, (_sy + 1) * Tw)),
+                      (_sx * Tw, _sy * Tw))
     for _bid, _cells in hole_cells.items():
         for _hx, _hy in _cells:
-            img.paste(ground_tile(_hx, _hy), (_hx * T, _hy * T))
+            _paste_tile(img, ground_tile(_hx, _hy), _hx, _hy)
     _draw_pieces(_vb2)
     for _pts, _levels, _name in _recovered:
         _pal, _is_pal = _poly_palette(_pts, _levels)
-        fill_missing_cells(_vb2, _pts, grid, W, H, _pal[0], T)
-        draw_building(_vb2, _pts, _pal, _is_pal, is_building, T)
+        fill_missing_cells(_vb2, _pts, grid, W, H, _pal[0], Tw)
+        draw_building(_vb2, _pts, _pal, _is_pal, is_building, Tw)
     for _pts, _levels, _name in _completion:
         _pal, _is_pal = _poly_palette(_pts, _levels)
-        fill_missing_cells(_vb2, _pts, grid, W, H, _pal[0], T)
+        fill_missing_cells(_vb2, _pts, grid, W, H, _pal[0], Tw)
 
     # 小楼南侧阴影
     ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
@@ -1109,9 +1131,9 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
         for x in range(W):
             if (grid[y][x] == BUILDING and blob_id[y][x] not in traced_blobs
                     and not is_building(x, y + 1)):
-                gx, gy = x * T, (y + 1) * T
+                gx, gy = x * Tw, (y + 1) * Tw
                 if cell(x, y + 1) in (GRASS, ROAD, PLAZA, SIDEWALK):
-                    od.rectangle([gx, gy, gx + T - 1, gy + 4], fill=(0, 0, 0, 100))
+                    od.rectangle([gx, gy, gx + Tw - 1, gy + 4 * SS], fill=(0, 0, 0, 100))
     img = Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
 
     # 角色沿存档的相邻路径点插值，底图使用相同的折线。
@@ -1130,22 +1152,22 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
             runs.append(cur)
         _odr = ImageDraw.Draw(img)
         for run in runs:
-            route_pixels = [((x + 0.5) * T, (y + 0.5) * T) for x, y in run]
-            _odr.line(route_pixels, fill=(255, 255, 255), width=7, joint="curve")
-            _odr.line(route_pixels, fill=C["route"], width=4, joint="curve")
+            route_pixels = [((x + 0.5) * Tw, (y + 0.5) * Tw) for x, y in run]
+            _odr.line(route_pixels, fill=(255, 255, 255), width=7 * SS, joint="curve")
+            _odr.line(route_pixels, fill=C["route"], width=4 * SS, joint="curve")
         # 起 / 终点标记
         _od2 = ImageDraw.Draw(img)
         for ((mx, my), col) in ((walk_pts[0], C["route_start"]),
                                 (walk_pts[-1], C["route"])):
-            cxp, cyp = (mx + 0.5) * T, (my + 0.5) * T
-            _od2.ellipse([cxp - 4, cyp - 4, cxp + 4, cyp + 4],
+            cxp, cyp = (mx + 0.5) * Tw, (my + 0.5) * Tw
+            _od2.ellipse([cxp - 4 * SS, cyp - 4 * SS, cxp + 4 * SS, cyp + 4 * SS],
                          fill=col, outline=(255, 255, 255))
 
     # ---- 通用标注: 起终点名 + POI 名 (短名、去重、拉开间距, 不写死地名) ----
     windows_fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
     for font_path in (FONT_PATH, windows_fonts / "msyh.ttc", windows_fonts / "simhei.ttf"):
         try:
-            f_lab = ImageFont.truetype(str(font_path), 22)
+            f_lab = ImageFont.truetype(str(font_path), 22 * SS)
             break
         except OSError:
             continue
@@ -1155,10 +1177,10 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
     label_draw = ImageDraw.Draw(img, "RGBA")
 
     def map_label(text, gx, gy):
-        px, py = (gx + 0.5) * T, (gy + 0.5) * T
+        px, py = (gx + 0.5) * Tw, (gy + 0.5) * Tw
         left, top, right, bottom = label_draw.textbbox((0, 0), text, font=f_lab)
         width, height = right - left, bottom - top
-        pad_x, pad_y = 6, 3
+        pad_x, pad_y = 6 * SS, 3 * SS
         margin_x, margin_y = pad_x + 2, pad_y + 2
         if width > img.width - 2 * margin_x or height > img.height - 2 * margin_y:
             return
@@ -1166,7 +1188,7 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
         y = max(margin_y, min(py - height / 2, img.height - height - margin_y))
         label_draw.rounded_rectangle((x - pad_x, y - pad_y,
                                       x + width + pad_x, y + height + pad_y),
-                                     radius=3, fill=(35, 34, 31, 210))
+                                     radius=3 * SS, fill=(35, 34, 31, 255))
         label_draw.text((x - left, y - top), text, font=f_lab, fill=(255, 248, 230))
 
     labelled = []
@@ -1199,6 +1221,10 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
         labelled.append((gx, gy))
         n_labels += 1
 
+    if SS > 1:
+        # 超采样收尾: LANCZOS 缩回目标尺寸 (W*16 x H*16), 矢量边变平滑,
+        # 底色瓦片平色区不变。返回的图永远是目标尺寸。
+        img = img.resize((W * T, H * T), Image.LANCZOS)
     if output_path:
         out = Path(output_path)
         out.parent.mkdir(parents=True, exist_ok=True)

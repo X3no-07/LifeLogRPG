@@ -80,12 +80,18 @@ def _count_colors(img):
     return Counter(img.getdata())
 
 
-def test_import_and_default_grid_320x240():
+def test_default_grid_and_long_side_cap():
+    """初始 payload / Mock 的默认网格仍是 320x240 (没切片时)。
+    viewport_grid_w 现在是格子长边上限 (默认 320), 烘焙时短边按切片
+    米制长宽比算 (见 grid_size_for_slice), 不再是固定 320x240。
+    旧定规 320x240 已作废 (2026-11-30 用户拍板走 a 方案)。"""
+    from baker.core.tiling import grid_size_for_slice
     cfg = load_config()
     assert cfg["bake"]["viewport_grid_w"] == 320
-    assert cfg["bake"]["viewport_grid_h"] == 240
     assert MapData().width == 320
     assert MapData().height == 240
+    # 济宁切片 1500x652m -> 格子 320x139, 不再是 320x240
+    assert grid_size_for_slice((652, 1500)) == (320, 139)
 
 
 def test_render_small_grid_size():
@@ -108,8 +114,12 @@ def test_render_has_building_road_water_grass_pixels():
     assert colors.get((126, 126, 112), 0) > 100
     # 屋顶红系存在 (矢量楼 198,86,48 或瓦片屋顶)
     assert colors.get((198, 86, 48), 0) > 50
-    # 路线红线 (220,40,40) 存在
-    assert colors.get((220, 40, 40), 0) > 20
+    # 路线红线 (220,40,40) 存在: 超采样后边缘像素是混合色, 按“接近红线色”
+    # (RGB 距离 <= 20) 计数, 不再数精确相等 (实测 561 像素)
+    route = (220, 40, 40)
+    near_red = sum(c for col, c in colors.items()
+                   if sum((a - b) ** 2 for a, b in zip(col, route)) ** 0.5 <= 20)
+    assert near_red > 20
 
 
 def test_render_without_osm_still_works():
@@ -127,11 +137,14 @@ def test_render_empty_grid_raises():
 
 def test_render_route_keeps_the_bend_in_the_saved_waypoints():
     # A clear road permits a diagonal shortcut, but playback takes this bend.
+    # 超采样后边缘像素是混合色, 不再是精确红: 判“够红”而不是精确相等。
     img = render_firered_map([[1] * 8 for _ in range(8)], path=[(2, 2), (4, 2), (4, 4)])
-    red = (220, 40, 40)
-    assert img.getpixel((56, 40)) == red
-    assert img.getpixel((72, 56)) == red
-    assert img.getpixel((56, 56)) != red
+    def _is_route_red(px):
+        r, g, b = px
+        return r > 200 and g < 80 and b < 80
+    assert _is_route_red(img.getpixel((56, 40)))
+    assert _is_route_red(img.getpixel((72, 56)))
+    assert not _is_route_red(img.getpixel((56, 56)))
 
 
 def test_render_driving_points_do_not_draw_teleport_line():
@@ -143,15 +156,18 @@ def test_render_driving_points_do_not_draw_teleport_line():
     img = render_firered_map(_grid(), _heights(_grid()), path)
     route = (220, 40, 40)
     px = img.load()
+    # 超采样后边缘像素是混合色: 判“接近红线色”而不是精确相等。
+    def _near_red(c):
+        return sum((a - b) ** 2 for a, b in zip(c, route)) ** 0.5 <= 20
     # 对角连线中点附近 (约 x=20,y=20 格 -> 像素 320,320) 不应有红线
     found = 0
     for dx in range(-8, 9):
         for dy in range(-8, 9):
-            if px[320 + dx, 320 + dy] == route:
+            if _near_red(px[320 + dx, 320 + dy]):
                 found += 1
     assert found == 0
     # walking 段上有红线
-    assert px[5 * 16 + 8, 15 * 16 + 8] == route
+    assert _near_red(px[5 * 16 + 8, 15 * 16 + 8])
 
 
 def test_render_failure_does_not_lose_json(tmp_path, monkeypatch):

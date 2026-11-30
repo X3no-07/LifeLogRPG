@@ -96,6 +96,9 @@ class TextMode(BaseMode):
         self.osm = OsmClient(timeout=int(bake_config.get("osm_timeout_sec", 30)))
         self.default_city = bake_config.get("default_city", "北京")
         self.tile_radius_m = int(bake_config.get("tile_radius_m", 800))
+        # 格子长边 (格): 切片定 bbox 后, 短边按米制长宽比算
+        # (viewport_grid_w 现在是长边上限, 不再是固定宽)
+        self.grid_long_side = int(bake_config.get("viewport_grid_w", 320))
         self.fuzzy_candidate_limit = max(0, int(bake_config.get("fuzzy_candidate_limit", 80)))
         self.selected_places: List[Dict[str, Any]] = []
 
@@ -223,12 +226,17 @@ class TextMode(BaseMode):
         if not slice_path:
             print("[text] 无有效路径点, 无法切片")
             sys.exit(5)
-        slice_info = slice_around_path(slice_path, radius_m=self.tile_radius_m)
+        slice_info = slice_around_path(slice_path, radius_m=self.tile_radius_m,
+                                        grid_long_side=self.grid_long_side)
         bbox = slice_info["bbox"]
         h_m, w_m = slice_info["size_m"]
+        # 格子尺寸跟切片米制长宽比走: 长边 grid_long_side 格, 短边按比例算
+        # (格子正方形, 楼不再南北拉伸); 此后所有网格化都用新尺寸
+        p.map.width, p.map.height = slice_info["grid_size"]
         print(f"[text] 切片 (P0.4 自适应): {h_m:.0f}m x {w_m:.0f}m "
               f"(radius={self.tile_radius_m}m, walking_pts={len(walking_pts)}, "
-              f"transit_markers={len(p.transit_markers)})")
+              f"transit_markers={len(p.transit_markers)}, "
+              f"grid={p.map.width}x{p.map.height})")
         print(f"[text]   bbox: ({bbox[0]:.5f}, {bbox[1]:.5f}) -> ({bbox[2]:.5f}, {bbox[3]:.5f})")
 
         center_gcj = wgs84_to_gcj02(*slice_info["center"])

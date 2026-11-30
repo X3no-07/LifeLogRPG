@@ -46,6 +46,9 @@ class CoordsMode(BaseMode):
         self.amap = AmapClient(api_key=amap_config.get("api_key", ""),
                                timeout=amap_config.get("timeout_sec", 10))
         self.tile_radius_m = int(self.config.get("bake", {}).get("tile_radius_m", 800))
+        # 格子长边 (格): 切片定 bbox 后, 短边按米制长宽比算
+        # (viewport_grid_w 现在是长边上限, 不再是固定宽)
+        self.grid_long_side = int(self.config.get("bake", {}).get("viewport_grid_w", 320))
 
     def run(self) -> "LogPayload":
         p = self.payload
@@ -126,12 +129,17 @@ class CoordsMode(BaseMode):
             slice_path = [(first_lng, first_lat)]
         else:
             slice_path = all_route_points
-        slice_info = slice_around_path(slice_path, radius_m=self.tile_radius_m)
+        slice_info = slice_around_path(slice_path, radius_m=self.tile_radius_m,
+                                        grid_long_side=self.grid_long_side)
         bbox = slice_info["bbox"]
         h_m, w_m = slice_info["size_m"]
+        # 格子尺寸跟切片米制长宽比走: 长边 grid_long_side 格, 短边按比例算
+        # (格子正方形, 楼不再南北拉伸); 此后所有网格化都用新尺寸
+        p.map.width, p.map.height = slice_info["grid_size"]
         print(f"[coords] 切片 (P0.4 自适应): {h_m:.0f}m x {w_m:.0f}m "
               f"(radius={self.tile_radius_m}m, walking_pts={len(walking_pts)}, "
-              f"transit_markers={len(p.transit_markers)})")
+              f"transit_markers={len(p.transit_markers)}, "
+              f"grid={p.map.width}x{p.map.height})")
 
         parsed_osm = {"roads": [], "buildings": [], "water": [], "green": []}
         if self.osm.enabled():

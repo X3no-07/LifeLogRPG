@@ -118,7 +118,9 @@ def test_mock_mode_renders_map_next_to_json(tmp_path, monkeypatch):
     assert png.exists(), "Mock 也应在 JSON 旁边出 _map.png, 否则 Godot 回退色块"
     from PIL import Image
     with Image.open(png) as im:
-        assert im.size == (320 * 16, 240 * 16)
+        # 图尺寸按 Mock 实际格子算 (Mock 没切片, 仍是 320x240)
+        assert im.size == (mode.payload.map.width * 16,
+                           mode.payload.map.height * 16)
 
 
 def test_mock_mode_constant_speed():

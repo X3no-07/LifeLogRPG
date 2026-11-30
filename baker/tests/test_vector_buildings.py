@@ -163,6 +163,10 @@ def test_render_single_house_roof_follows_true_polygon():
     variant = (ox * 7 + oy * 13) % 4
     base = roof_palette(variant, 1, False)[0]
     # true roof drawn where the traced outline is not
-    assert sum(1 for (x, y) in a_not_b if px[x, y] == base) > 500
+    # 超采样后边缘像素是混合色: 判“接近屋顶色”(RGB 距离 <= 20) 而不是
+    # 精确相等; 实测容差 20 时 a_not_b 有 647 像素、b_nonblob 仍是 0。
+    def _near(c1, c2, tol=20):
+        return sum((a - b) ** 2 for a, b in zip(c1, c2)) ** 0.5 <= tol
+    assert sum(1 for (x, y) in a_not_b if _near(px[x, y], base)) > 500
     # traced outline never drawn as roof outside the true polygon
-    assert sum(1 for (x, y) in b_nonblob if px[x, y] == base) == 0
+    assert sum(1 for (x, y) in b_nonblob if _near(px[x, y], base)) == 0

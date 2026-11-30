@@ -209,3 +209,38 @@ class TestAdaptiveSliceWithMarkers:
         seg1_transit_marker.end_grid_y = ey
         # 西二旗的经度 (116.31) 在 bbox (116.36, 116.40) 之内, 但纬度 40.05 在 bbox (39.91, 39.92) 之外
         assert ey == 0, f"西二旗应该在 grid 北边缘, got ey={ey}"
+
+
+class TestGridSizeFollowsSliceAspect:
+    """格子尺寸跟切片米制长宽比走 (a 方案, 2026-11-30 用户拍板):
+    长边固定 320 格, 短边 = 320 / 长宽比, 格子是正方形、楼不再南北拉伸。
+    旧定规 320x240 作废, 320 只卡长边。"""
+
+    def test_jining_slice_is_320x139(self):
+        """济宁切片 1500m(东西) x 652m(南北), 长宽比 2.30 -> 320x139"""
+        from baker.core.tiling import grid_size_for_slice
+        assert grid_size_for_slice((652, 1500)) == (320, 139)
+
+    def test_north_south_route_flips(self):
+        """南北向长的切片反过来: 短边是宽"""
+        from baker.core.tiling import grid_size_for_slice
+        assert grid_size_for_slice((1500, 652)) == (139, 320)
+
+    def test_square_slice_is_320x320(self):
+        from baker.core.tiling import grid_size_for_slice
+        assert grid_size_for_slice((1000, 1000)) == (320, 320)
+
+    def test_cells_are_square(self):
+        """格子正方形: 东西每格米数 == 南北每格米数 (误差 < 1%)"""
+        from baker.core.tiling import grid_size_for_slice
+        for h_m, w_m in [(652, 1500), (1500, 652), (800, 800), (400, 1200)]:
+            gw, gh = grid_size_for_slice((h_m, w_m))
+            assert abs(w_m / gw - h_m / gh) / (w_m / gw) < 0.01
+
+    def test_slice_around_path_returns_grid_size(self):
+        """slice_around_path 直接给出格子尺寸, 跟 size_m 对得上"""
+        from baker.core.tiling import slice_around_path, grid_size_for_slice
+        info = slice_around_path([XIDAN, LINGJING], radius_m=800)
+        assert info["grid_size"] == grid_size_for_slice(info["size_m"])
+        gw, gh = info["grid_size"]
+        assert max(gw, gh) == 320 and min(gw, gh) >= 1
