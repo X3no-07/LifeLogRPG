@@ -274,3 +274,45 @@ def test_supplement_remote_failure_never_raises(monkeypatch):
     info = supplement_osm_with_overture(parsed, (35.39, 116.57, 35.42, 116.62))
     assert info["enabled"] is False
     assert len(parsed["buildings"]) == 1
+
+
+# ------------------------------------------------------------------
+#  碎片过滤 (<30 平米的 AI 提取噪声) 与 Overture 内部重叠去重
+# ------------------------------------------------------------------
+
+def test_geojson_rings_skips_under_30m2_fragment():
+    # 约 16 平米的碎片 (0.00004 度边长) -> 丢掉; 约 100 平米的楼留着
+    frag = [[116.60, 35.40], [116.60004, 35.40], [116.60004, 35.40004],
+            [116.60, 35.40004], [116.60, 35.40]]
+    assert _geojson_rings(json.dumps(
+        {"type": "Polygon", "coordinates": [frag]})) == []
+    house = [[116.60, 35.40], [116.6001, 35.40], [116.6001, 35.4001],
+             [116.60, 35.4001], [116.60, 35.40]]
+    assert len(_geojson_rings(json.dumps(
+        {"type": "Polygon", "coordinates": [house]}))) == 1
+
+
+def test_merge_overture_overlap_keeps_larger():
+    # 一栋楼被 AI 拆成一大一小两个重叠轮廓 -> 只留大的, 不画两遍
+    big = _ovt_building(_square(116.60, 35.40, 0.001))
+    small = _ovt_building(_square(116.60, 35.40, 0.0004))
+    merged, added, skipped = merge_buildings([], [big, small])
+    assert added == 1 and skipped == 1 and len(merged) == 1
+    assert merged[0] is big
+
+
+def test_merge_overture_overlap_small_first_still_keeps_larger():
+    # 输入顺序反过来 (小的先到) 也一样: 大的赢
+    big = _ovt_building(_square(116.60, 35.40, 0.001))
+    small = _ovt_building(_square(116.60, 35.40, 0.0004))
+    merged, added, skipped = merge_buildings([], [small, big])
+    assert added == 1 and skipped == 1 and len(merged) == 1
+    assert merged[0] is big
+
+
+def test_merge_overture_adjacent_both_kept():
+    # 紧贴但不重叠的两栋楼都留着 (包围盒挨着不算重叠)
+    a = _ovt_building(_square(116.60, 35.40, 0.001))
+    b = _ovt_building(_square(116.603, 35.40, 0.001))
+    merged, added, skipped = merge_buildings([], [a, b])
+    assert added == 2 and skipped == 0 and len(merged) == 2

@@ -66,6 +66,7 @@ from .vector_buildings import (
     recovered_buildings,
     roof_palette,
     roof_pieces,
+    single_polygon_blobs,
     trace_blob_outline,
     trace_large_blobs,
 )
@@ -863,6 +864,10 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
     _recovered = recovered_buildings(osm_buildings, grid, W, H)
     _completion = completion_buildings(osm_buildings, grid, W, H)
     _pieces = roof_pieces(osm_buildings, blob_id, grid, W, H, traced_blobs)
+    # 单栋真多边形楼: 描边轮廓画小楼会歪, 改按真实多边形画
+    # (见 single_polygon_blobs); 描边只留作底衬。
+    _singles = single_polygon_blobs(
+        osm_buildings, blob_id, grid, W, H, traced_blobs, blobs)
 
     def _poly_palette(pts, levels):
         """一个 OSM 多边形的屋顶色: 跟它主要重合的网格块取色, 保持一致。"""
@@ -895,6 +900,20 @@ def render_firered_map(grid, building_heights=None, path=None, pois=None,
 
     def _draw_traced(dr):
         for _bid in sorted(traced_blobs):
+            if _bid in _singles:
+                # 单栋真多边形楼: 屋顶、立面、屋脊全按真实多边形画,
+                # 立面取真多边形朝南的边 (draw_building 里算), 不从
+                # 歪掉的描边轮廓上取, 不然墙还是歪的。描边轮廓只当
+                # 底衬: blob 格子平铺屋顶底色, 防止真多边形盖不到的
+                # 边角露草; 屋顶本身是真多边形, 不用描边补丁。
+                _spts, _slevels = _singles[_bid]
+                _spal, _sis_pal = _poly_palette(_spts, _slevels)
+                for (_bx, _by) in blobs[_bid]:
+                    dr.rectangle([_bx * T, _by * T,
+                                  _bx * T + T - 1, _by * T + T - 1],
+                                 fill=_spal[0])
+                draw_building(dr, _spts, _spal, _sis_pal, is_building, T)
+                continue
             _is_pal = _bid in palace_blobs
             _variant = 4 if _is_pal else (blobs[_bid][0][0] * 7 + blobs[_bid][0][1] * 13) % 4
             _band = max((heights[y][x] for x, y in blobs[_bid]), default=1)

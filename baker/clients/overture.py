@@ -37,8 +37,9 @@ from urllib.parse import urlparse
 STAC_CATALOG_URL = "https://stac.overturemaps.org/catalog.json"
 S3_REGION = "us-west-2"
 S3_BUCKET = "overturemaps-us-west-2"
-# 太小的多边形当噪声丢掉 (平方米, 投影坐标下算)
-MIN_AREA_M2 = 4.0
+# 太小的多边形当噪声丢掉 (平方米, 投影坐标下算): Overture 的楼是
+# 卫星图 AI 提取的, 框里有几十栋 <30 平米的碎片, 不是真楼
+MIN_AREA_M2 = 30.0
 # 去重阈值: Overture 楼的顶点落进某栋 OSM 楼的比例超过这个就当重复
 DUP_VERTEX_FRAC = 0.5
 # 查询重试次数 / 间隔 (秒)
@@ -379,7 +380,9 @@ def merge_buildings(osm_buildings: List[Dict[str, Any]],
                     overture_buildings: List[Dict[str, Any]]
                     ) -> Tuple[List[Dict[str, Any]], int, int]:
     """OSM 楼 + Overture 楼 -> 合并列表。Overture 楼跟任一 OSM 楼重叠
-    就跳过 (OSM 赢)。返回 (merged, added, skipped_dup)。"""
+    就跳过 (OSM 赢); Overture 楼之间重叠也只留一栋 (大的赢, 小的
+    当重复丢掉 - AI 提取常把一栋楼拆成一大一小两个重叠轮廓)。
+    返回 (merged, added, skipped_dup)。"""
     osm_rings: List[Tuple[Ring, Tuple[float, float, float, float]]] = []
     for b in osm_buildings:
         nodes = b.get("nodes") or []
@@ -390,11 +393,17 @@ def merge_buildings(osm_buildings: List[Dict[str, Any]],
     merged = list(osm_buildings)
     added = 0
     skipped = 0
+    # 大楼先加: 重叠时大的赢, 小的后到直接判重复
+    candidates = []
     for ob in overture_buildings:
         nodes = ob.get("nodes") or []
         if len(nodes) < 3:
             continue
         ring: Ring = [(float(p[0]), float(p[1])) for p in nodes]
+        candidates.append((_polygon_area_deg2(ring), ob, ring))
+    candidates.sort(key=lambda t: -t[0])
+    added_rings: List[Tuple[Ring, Tuple[float, float, float, float]]] = []
+    for _area, ob, ring in candidates:
         dup = False
         for (oring, obbox) in osm_rings:
             if _rings_overlap(ring, oring, obbox):
@@ -402,9 +411,18 @@ def merge_buildings(osm_buildings: List[Dict[str, Any]],
                 break
         if dup:
             skipped += 1
-        else:
-            merged.append(ob)
-            added += 1
+            continue
+        for (aring, abbox) in added_rings:
+            if (_rings_overlap(ring, aring, abbox)
+                    or _rings_overlap(aring, ring, _ring_bbox(ring))):
+                dup = True
+                break
+        if dup:
+            skipped += 1
+            continue
+        merged.append(ob)
+        added_rings.append((ring, _ring_bbox(ring)))
+        added += 1
     return merged, added, skipped
 
 

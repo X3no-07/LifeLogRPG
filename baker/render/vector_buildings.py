@@ -340,27 +340,18 @@ def _is_piece_like(b):
     return mn >= 1.0 and (mx / mn if mn > 0 else 99) <= 4
 
 
-def roof_pieces(buildings, blob_id, grid, W, H, traced_blobs):
-    """OSM polygons to draw as separate roof pieces, grouped by blob.
-    A polygon becomes a piece when it is piece-like (see
-    _is_piece_like) and either (a) its blob is a traced blob holding
-    more than one piece (the blob is a merged row of buildings, e.g.
-    the central palace or the east wing's dense red roofs), or (b)
-    its blob is not traced at all (a small standalone hall like
-    中和殿， which would otherwise stay a tiled roof and blend into
-    the big blob next to it). A traced blob holding a single piece
-    needs no piece: its outline already draws that one building.
-    The pieces are what keep a merged blob from reading as one flat
-    sheet: each gets its own shade, outline and ridge, so the seam
-    between neighbours is visible. The hall-only line used to leave
-    dense small-roof areas solid - the east wing's red blob had 500
-    polygons but only 33 hall-like ones, so 84% of it stayed flat.
-    Returns {bid: [(pts, levels, shade), ...]} with the pieces of
-    each blob sorted top-to-bottom, left-to-right, shades cycling
-    so neighbours in that order - usually neighbours on the map -
-    get different shades. A hash of the centroid cannot do this: the
-    three great halls sit at almost the same x, so every hash tried
-    gave two of them the same shade."""
+def _group_piece_polys(buildings, blob_id, grid, W, H):
+    """Piece-like polygons grouped by blob, deduped.
+    Shared by roof_pieces and single_polygon_blobs: a polygon becomes
+    a candidate when it is piece-like (see _is_piece_like); terrace /
+    platform outlines (unnamed, area >= 25, >= 30 points) are not
+    roofs and stay out. A piece more than 70% inside a larger kept
+    piece is a duplicate fragment (e.g. building:part next to its
+    building=yes outline), not a separate roof - drop it, or the
+    hall gets concentric outlines.
+    Returns {bid: [(pts, levels, cells)]} where cells is the set of
+    grid cells whose centres fall inside the polygon, largest piece
+    first."""
     by_blob = {}
     for b in buildings:
         if not _is_piece_like(b):
@@ -404,13 +395,6 @@ def roof_pieces(buildings, blob_id, grid, W, H, traced_blobs):
             (pts, b.get("levels", 1), set(_cells)))
     out = {}
     for bid, polys in by_blob.items():
-        # dedup: the export now carries building:part fragments next
-        # to their building=yes outline, so one hall can arrive as
-        # several overlapping polygons (e.g. 保和殿 as five). A piece
-        # more than 70% inside a larger kept piece is a duplicate
-        # fragment, not a separate roof - drop it, or the hall gets
-        # concentric outlines. Adjacent pieces (a wing sticking out)
-        # survive: they overlap little.
         _kept = []
         for _pts, _levels, _cells in sorted(
                 polys, key=lambda t: -len(t[2])):
@@ -421,6 +405,71 @@ def roof_pieces(buildings, blob_id, grid, W, H, traced_blobs):
                     break
             if not _dup:
                 _kept.append((_pts, _levels, _cells))
+        out[bid] = _kept
+    return out
+
+
+def single_polygon_blobs(buildings, blob_id, grid, W, H, traced_blobs,
+                         blobs, min_cover=0.85):
+    """Traced blobs covered by exactly one true polygon.
+    Returns {bid: (pts, levels)}. A blob qualifies when it is traced,
+    holds exactly one kept piece-like polygon, and that polygon
+    covers at least min_cover of the blob's cells. Such a blob is
+    drawn from the true polygon (facade + roof + ridge), not from
+    its traced outline: the outline is a DP-simplified staircase
+    (tolerance 0.8 cells), so a small house - a median Overture
+    house is ~30 cells, right at the trace threshold - comes out
+    as a skewed hexagon with a diagonal top edge and a notched
+    bottom, while the true polygon is a clean rectangle. Large OSM
+    buildings never showed this: at hundreds of cells the trace
+    error is invisible next to the building.
+    Blobs with 0 or >= 2 pieces keep the old behaviour (traced
+    outline + pieces on top): a merged row of houses has no single
+    true outline, and the traced outline is the only shape that
+    covers all of it."""
+    out = {}
+    for bid, _kept in _group_piece_polys(
+            buildings, blob_id, grid, W, H).items():
+        if bid not in traced_blobs or len(_kept) != 1:
+            continue
+        _pts, _levels, _cells = _kept[0]
+        _blob = blobs[bid]
+        if not _blob:
+            continue
+        _cover = len(_cells & set(_blob)) / len(_blob)
+        if _cover >= min_cover:
+            out[bid] = (_pts, _levels)
+    return out
+
+
+def roof_pieces(buildings, blob_id, grid, W, H, traced_blobs):
+    """OSM polygons to draw as separate roof pieces, grouped by blob.
+    A polygon becomes a piece when it is piece-like (see
+    _is_piece_like) and either (a) its blob is a traced blob holding
+    more than one piece (the blob is a merged row of buildings, e.g.
+    the central palace or the east wing's dense red roofs), or (b)
+    its blob is not traced at all (a small standalone hall like
+    中和殿， which would otherwise stay a tiled roof and blend into
+    the big blob next to it). A traced blob holding a single piece
+    gets no piece here: it is drawn from its true polygon instead
+    (see single_polygon_blobs) - the traced outline is a
+    DP-simplified staircase, and for a small house it comes out as
+    a skewed hexagon, not the real rectangle.
+    The pieces are what keep a merged blob from reading as one flat
+    sheet: each gets its own shade, outline and ridge, so the seam
+    between neighbours is visible. The hall-only line used to leave
+    dense small-roof areas solid - the east wing's red blob had 500
+    polygons but only 33 hall-like ones, so 84% of it stayed flat.
+    Returns {bid: [(pts, levels, shade), ...]} with the pieces of
+    each blob sorted top-to-bottom, left-to-right, shades cycling
+    so neighbours in that order - usually neighbours on the map -
+    get different shades. A hash of the centroid cannot do this: the
+    three great halls sit at almost the same x, so every hash tried
+    gave two of them the same shade.
+    Grouping and dedup live in _group_piece_polys."""
+    out = {}
+    for bid, _kept in _group_piece_polys(
+            buildings, blob_id, grid, W, H).items():
         if bid in traced_blobs and len(_kept) <= 1:
             continue
         keyed = sorted(_kept, key=lambda t: (_area_centroid(t[0])[1],
