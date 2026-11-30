@@ -20,10 +20,10 @@ godot --path . --log=res://saved_logs/log_coords_route.json
 
 ## 烘焙一段新日志
 
-Python 入口为 `python -m baker.cli`。烘焙需要 Pillow，联网地图与接口调用需要 requests。
+Python 入口为 `python -m baker.cli`。烘焙需要 Pillow，联网地图与接口调用需要 requests；补楼用的 Overture Maps 需要 duckdb（没装也能烘焙，只是楼只用 OSM 的）。
 
 ```powershell
-python -m pip install Pillow requests
+python -m pip install Pillow requests duckdb
 
 # 真实坐标，按项目约定输入 GCJ-02；联网读取 OpenStreetMap
 python -m baker.cli --coords "116.40,39.90;116.41,39.91;116.42,39.92" --target-duration 30 --name demo_coords

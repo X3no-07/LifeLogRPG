@@ -254,6 +254,10 @@ class TextMode(BaseMode):
                       f"{len(parsed_osm['buildings'])} buildings, "
                       f"{len(parsed_osm['water'])} water, "
                       f"{len(parsed_osm['green'])} green")
+                # Overture 只补 OSM 缺的楼 (远程查不到/失败都跳过, 不影响烘焙)
+                from ..clients.overture import supplement_osm_with_overture
+                supplement_osm_with_overture(parsed_osm, bbox,
+                                             config=self.config)
             else:
                 print("[text] OSM query 失败, fallback 旧网格化 (只画 path)")
         else:

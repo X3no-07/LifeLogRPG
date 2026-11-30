@@ -143,6 +143,10 @@ class CoordsMode(BaseMode):
                       f"{len(parsed_osm['buildings'])}b "
                       f"{len(parsed_osm['water'])}w "
                       f"{len(parsed_osm['green'])}g")
+                # Overture 只补 OSM 缺的楼 (远程查不到/失败都跳过, 不影响烘焙)
+                from ..clients.overture import supplement_osm_with_overture
+                supplement_osm_with_overture(parsed_osm, bbox,
+                                             config=self.config)
 
         # P0.3: 调高德 place_around 拉 POI
         if self.amap.enabled():
