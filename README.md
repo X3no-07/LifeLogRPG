@@ -1,10 +1,10 @@
 # Life Log RPG
 
-把真实生活日志或经纬度路线做成可回放的俯视像素 RPG 场景。Python Baker 生成地图和回放数据，Godot 负责播放。
+把真实生活日志或经纬度路线，做成可回放的 GBA 像素风 RPG 场景：Python Baker 烘焙真实地图、路线与对话，Godot 播放。
 
 ## 当前进度
 
-坐标烘焙、真实街景、NPC 对话、换乘、天气、捏脸和回放控制已有原型。最近一版调整了镜头跟随和地图边界。
+坐标烘焙、真实街景、NPC 对话、换乘、天气、捏脸和回放控制已有原型。地图用 OpenStreetMap 的路和水，楼用 Overture Maps 补充（济宁一片从 11 栋补到 308 栋），楼按真实轮廓画，格子尺寸跟路线长宽比走，渲染 2 倍超采样去毛边。最新开发在 `overture-buildings` 分支，测试 360 个全过。
 
 **美术阶段已开始。** 主角使用四向像素动画，实景回放在到站时展示地点及已知类别，并高亮可确认的建筑轮廓。王府井实景复跑命令、素材来源和后续制作见 [美术交接方案](HANDOFF.md)。
 
@@ -20,7 +20,7 @@ godot --path . --log=res://saved_logs/log_coords_route.json
 
 ## 烘焙一段新日志
 
-Python 入口为 `python -m baker.cli`。烘焙需要 Pillow，联网地图与接口调用需要 requests。
+Python 入口为 `python -m baker.cli`。烘焙需要 Pillow，联网地图与接口调用需要 requests，补充楼需要 duckdb（`pip install duckdb`，没有它也能跑，只是楼只用 OSM 的）。
 
 ```powershell
 python -m pip install Pillow requests
@@ -37,7 +37,7 @@ python -m baker.cli --mock --name demo_mock
 
 坐标模式可通过 OpenStreetMap 的公开接口取得真实街景，并在本地用 A* 寻路。若地图服务取数失败，烘焙器会回退到合成地图。文本模式默认由 DeepSeek 提取地名，并通过高德获取坐标和路径。
 
-生成结果保存在 `saved_logs/`。`<name>.json` 提供回放数据，`<name>_map.png` 提供底图。配置文件可通过 `bake.output_dir` 调整输出位置。默认景物网格为 320×240，每格 16 px，播放器也能读取存档内的其他尺寸。
+生成结果保存在 `saved_logs/`。`<name>.json` 提供回放数据，`<name>_map.png` 提供底图。配置文件可通过 `bake.output_dir` 调整输出位置。格子尺寸跟路线长宽比走，长边 320 格，每格 16 px，播放器从存档里读尺寸。
 
 ```powershell
 godot --path . --log=res://saved_logs/demo_coords.json
