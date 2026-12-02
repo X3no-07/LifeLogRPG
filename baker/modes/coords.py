@@ -214,9 +214,10 @@ class CoordsMode(BaseMode):
                     osm_water=parsed_osm.get("water", []))
                 print(f"[coords] Path 投影(沿路网寻路): {len(walking_pts)} -> {len(path_waypoints_grid)} grid points")
             else:
-                # 全 driving/transit: 无 street-level path, 用单点 placeholder
+                # 全 driving/transit: 无 street-level path, path 为空
+                # (transit 端点不塞进 path, 信息只在 transit_markers)
                 path_waypoints_grid = []
-                print(f"[coords] Path 投影: 无 walking 段, path 仅含 transit teleport")
+                print(f"[coords] Path 投影: 无 walking 段, path 为空 (transit 信息只在 transit_markers)")
             # 门洞/桥处短暂穿墙的格子刻成路 (真实走道, 只是被楼盖住了)
             n_carved = carve_route_passages(grid, path_waypoints_grid, building_heights)
             if n_carved:
@@ -271,33 +272,16 @@ class CoordsMode(BaseMode):
                 label=f"pt_{i}", transport="walking",
             ))
 
-        # transit/driving 段: 加 2 个 teleport waypoint (start + end)
-        # start: t=walking_total+transit_offset, position=start_grid
-        # end:   t=walking_total+transit_offset+seg_dur, position=end_grid
-        # Godot 端插值, transport.gd 触发 fade
-        tm_iter = iter(p.transit_markers)
-        transit_offset = 0.0
-        for i, mode in enumerate(seg_modes):
-            if mode == "driving":
-                tm = next(tm_iter, None)
-                if tm:
-                    p.path.append(Waypoint(
-                        x=tm.start_grid_x, y=tm.start_grid_y,
-                        t=walking_total + transit_offset,
-                        label=tm.name + "_depart",
-                        transport="driving",
-                    ))
-                    p.path.append(Waypoint(
-                        x=tm.end_grid_x, y=tm.end_grid_y,
-                        t=walking_total + transit_offset + seg_durations[i],
-                        label=tm.name + "_arrive",
-                        transport="driving",
-                    ))
-                transit_offset += seg_durations[i]
+        # path 只含步行/骑行点, 总时长 = walking 段时长。
+        # driving 段不进 path (此前把两端当 teleport waypoint 追加进
+        # p.path, Godot 会在两点间直线插值, 在试玩里画出一条横跨地图的斜线);
+        # 开车段的信息保留在 p.transit_markers 里, 不丢失。
+        # 没有步行段时 path 为空 (不把 transit 端点塞进来), 渲染只画地图和 pin。
         p.path.sort(key=lambda w: w.t)
         p.stops = build_stops(p, coords_wgs, bbox, parsed_osm)
+        cum_time = walking_total
         print(f"[coords] Path waypoints: {len(p.path)} (walking={walking_total:.0f}s, "
-              f"transit={transit_total:.0f}s)")
+              f"transit={transit_total:.0f}s 未计入 path/总时长, total={cum_time:.0f}s)")
 
         # 火红渲染上下文: write() 时自动画地图 (失败不丢 JSON)
         self._render_ctx = {
