@@ -132,3 +132,5 @@ python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json da
 
 济宁两校区正式示例使用已有 1.08 公里公共道路样例、建筑补充数据和预绘 Tinyworlds 场景。OSM 的校园、住宅与商业地块、运动场类型用于地表，ESA WorldCover 2021 v200 分类用于绿地与树冠分布；树木、跑道内场及未标注的外观均为示意。CNBH-10m 为估算楼高。只对济宁示例启用这套调色、构图和固定字号标注。其他区域不受影响。
 可用 `tools/prepare_jining_showcase.py <runtime/data> <WorldCover局部分类GeoJSON>` 重建预绘资源。GeoJSON 由同范围 WorldCover WGS84 裁片经 `gdal_polygonize.py` 生成，字段为 `land_class`。只有路线一致才复用预绘图；不同路线可继续按相同地区图层渲染，路网和地点索引不读取美术图层。
+
+新版地区包默认用与济宁示例一致的街景画法：按 OSM 的绿地、校园和地块类型上色，保留细路线和固定字号的标注。下载同一区域时尝试读取 ESA WorldCover 2021 v200 的交叠分块（HTTP Range，下载上限 6 MiB；不是下载整块卫星 TIFF），只缓存小范围分类结果。没有卫星图层时保留 OSM 景物，不假造绿地；树木生成和缺失楼高的画法仍是示意。已经下载的地区可重选同一范围补地表，不会重下可用路网。西湖与济宁固定示例的预绘图不变。Overture 补楼与 CNBH 楼高不作为全国自动下载。

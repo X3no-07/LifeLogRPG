@@ -7,7 +7,7 @@ from pathlib import Path
 from PIL import Image
 from .westlake_art import Frame, WIDTH, HEIGHT, _map_point
 
-CLASSES = frozenset({"forest","meadow","scrub","lawn","lake","housing","campus",
+CLASSES = frozenset({"forest","meadow","scrub","lawn","lake","wetland","housing","campus",
                      "shopfront","court","court_green","athletics","athletics_infield","pitch","plaza",
                      "construction","industrial"})
 
@@ -26,12 +26,17 @@ def load_surface(entry):
     if len(raw) > 5_000_000:
         raise ValueError("地区美术图层过大。")
     doc = json.loads(raw)
-    if doc.get("profile") != "jining-showcase" or doc.get("version") != 1:
+    if doc.get("profile") not in ("jining-showcase","regional-art") or doc.get("version") != 1:
         return []
     polygons = doc.get("surfaces")
     if not isinstance(polygons, list) or len(polygons) > 6000:
         raise ValueError("地区美术图层格式无效。")
-    return [p for p in polygons if isinstance(p, dict) and p.get("kind") in CLASSES]
+    return [p for p in polygons if isinstance(p,dict) and isinstance(p.get("kind"),str) and p["kind"] in CLASSES]
+
+
+def has_satellite_layer(entry):
+    path=_sidecar(entry,".scene-surfaces.json.gz")
+    return path.is_file()
 
 
 def route_key(route):

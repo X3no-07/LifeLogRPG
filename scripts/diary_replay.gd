@@ -37,6 +37,7 @@ var building_release: String
 var art_source: String
 var height_layer: String
 var showcase_style := false
+var surface_profile := ""
 var meters: int
 var back_button: Button
 var points: Array = []
@@ -100,7 +101,8 @@ func _load_route() -> void:
     building_release=str(payload.get("building_release",""))
     art_source=str(payload.get("art_source",""))
     height_layer=str(payload.get("height_layer",""))
-    showcase_style=str(payload.get("surface_profile",""))=="jining-showcase"
+    surface_profile=str(payload.get("surface_profile",""))
+    showcase_style=surface_profile in ["jining-showcase","regional-esa","regional-osm"]
     meters=int(payload["meters"])
     mask = _read_image(folder.path_join("iso-front.png"))
     foreground = ImageTexture.create_from_image(mask)
@@ -340,8 +342,12 @@ func _draw() -> void:
     if not building_release.is_empty() or art_source in ["tinyworlds-regional-original","tinyworlds-westlake-original"]:
         attribution = "© OpenStreetMap contributors · Overture Maps Foundation"
     if not height_layer.is_empty(): attribution += " · CNBH-10m 楼高估算"
-    if showcase_style:
+    if surface_profile=="jining-showcase":
         attribution="© OpenStreetMap contributors · Overture · ESA WorldCover · CNBH 估算"
+    elif surface_profile=="regional-esa":
+        attribution += " · ESA WorldCover 2021 · Tinyworlds"
+    elif surface_profile=="regional-osm":
+        attribution += " · 仅 OSM 地表 · Tinyworlds"
     elif art_source.begins_with("tinyworlds-"): attribution += " · Tinyworlds 原画"
     draw_string(font,Vector2(316,751),attribution,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#aec2c5"))
 

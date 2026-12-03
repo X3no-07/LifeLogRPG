@@ -13,6 +13,7 @@ import {chooseStyle,OHIO_RIVER} from "./upstream/scene/styles.js";
 const [input,out] = process.argv.slice(2);
 const job=JSON.parse(fs.readFileSync(input,"utf8"));
 const showcase=job.profile==="jining-showcase";
+const regional=job.profile==="regional-art";
 const composed=showcase||job.framing==="jining-showcase";
 const W=1440,H=880;
 const [west,south,east,north]=job.bounds;
@@ -112,7 +113,7 @@ for(const f of job.buildings) {
   const cls=f.kind&&f.kind!=="yes"?f.kind:null;
   const streetWalls=["#e6e3d9","#e6d6b4","#cbc3b3","#ddd7ca","#cdae8a","#ad5d49","#abc1a2"];
   const streetRoofs=["#64707d","#928f87","#bcc0c2","#80644f","#bc6c4e"];
-  const tuned = showcase && cls===null;
+  const tuned = (showcase || regional) && cls===null;
   const wallIndex=hashString(String(Math.floor(cx/91))+":"+String(Math.floor(cy/47))) % streetWalls.length;
   const h=Math.min(350,f.height || (f.floors ? 3.3*f.floors+1 : area<42 ? 3.0 : 6+rand(seed,9)*5));
   const style=chooseStyle({seed,area,cls,subtype:null,height:h,base:0,

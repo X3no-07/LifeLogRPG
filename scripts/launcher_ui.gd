@@ -1495,10 +1495,10 @@ func _build_region_downloader() -> void:
     var v:=VBoxContainer.new()
     v.add_theme_constant_override("separation",10)
     _regions_popup.add_child(v)
-    var intro:=_label("先下载附近的路网和地图数据，再用 Tinyworlds 画图。",16,WHITE)
+    var intro:=_label("先下载路网和可用地表，再用 Tinyworlds 画图。",16,WHITE)
     intro.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(intro)
-    var privacy:=_label("只请求坐标范围，不上传日记。主源不可用时尝试备用源；下载后可离线回放。",14,MUTED)
+    var privacy:=_label("只向地图与 ESA 地表服务请求所选范围，不上传日记。卫星地表不可用时仍能按 OSM 画图。",14,MUTED)
     privacy.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(privacy)
     var quick:=OptionButton.new()
@@ -1565,7 +1565,7 @@ func region_job_message(message:String,error:bool) -> void:
     _regions_status.add_theme_color_override("font_color",ERROR if error else MUTED)
     if error:_regions_popup.get_ok_button().disabled=false
 
-func install_region_result(entry:Dictionary,cached:bool) -> void:
+func install_region_result(entry:Dictionary,cached:bool,landcover:String="osm") -> void:
     _regions_popup.hide()
     while city.item_count>3:city.remove_item(city.item_count-1)
     _region_options.clear()
@@ -1577,6 +1577,7 @@ func install_region_result(entry:Dictionary,cached:bool) -> void:
             _switch_city(i)
             break
     var counts:Dictionary=entry.get("stats",{})
-    show_status(("%s · 已可离线用 · %.2f MB · %d 条道路 / %d 个建筑要素" % [
+    var surface_note:="卫星地表已缓存" if landcover=="worldcover" else "地表仅用 OSM 标注"
+    show_status(("%s · 已可离线用 · %.2f MB 路网和地物 · %d 条道路 / %d 个建筑要素 · %s" % [
         "已复用缓存" if cached else "地图下载完成",float(entry.get("bytes",0))/1048576.0,
-        int(counts.get("roads",0)),int(counts.get("buildings",0))]))
+        int(counts.get("roads",0)),int(counts.get("buildings",0)),surface_note]))

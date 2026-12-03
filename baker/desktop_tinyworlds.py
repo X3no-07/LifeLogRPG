@@ -34,7 +34,7 @@ def local_features(osm, xml=None):
     for f in osm.get("water",[]):
         pts=f.get("nodes",[])
         closed=len(pts)>=4 and pts[0]==pts[-1]
-        if closed or (len(pts)>=2 and f.get("type")=="river"):
+        if closed or (len(pts)>=2 and f.get("type") in ("river","canal")):
             water.append({"nodes":pts,"holes":[p for p in f.get("holes",[]) if len(p)>=4 and p[0]==p[-1]],"area":closed})
     for f in osm.get("roads",[]):
         tags=f.get("tags") or {}
@@ -91,6 +91,7 @@ def _clip_band(base,front,pts,scale,radius):
 def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,showcase_baseline=False):
     from .modes.zero_key_text import _read_osm
     from .regional_showcase import load_surface, prepared_frame
+    from .regional_surfaces import mapped_surfaces
     if use_prepared and not buffer_m and not return_meta:
         cached = prepared_frame(route, entry)
         if cached is not None:
@@ -106,11 +107,19 @@ def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,
     w,s,e,n=bounds
     if not all(w-.0002<=x<=e+.0002 and s-.0002<=y<=n+.0002 for x,y in route):
         raise ValueError("路线出了已下载范围，请调整路线或另下载附近地区。")
-    features=local_features(osm,_read_osm(Path(entry["map_path"])))
-    extra_surface=load_surface(entry)
-    features["surfaces"]=[] if showcase_baseline else extra_surface
-    features["profile"]="jining-showcase" if extra_surface and not showcase_baseline else ""
-    if showcase_baseline: features["framing"]="jining-showcase"
+    xml=_read_osm(Path(entry["map_path"]))
+    features=local_features(osm,xml)
+    try:
+        extra_surface=load_surface(entry)
+    except (OSError,ValueError,TypeError,KeyError):
+        extra_surface=[]
+    if showcase_baseline:
+        features.update(surfaces=[],profile="",framing="jining-showcase")
+    elif entry.get("id")=="jining-schools":
+        # The curated example includes its own mapped parcels and avoids drawing them twice.
+        features.update(surfaces=extra_surface or mapped_surfaces(xml),profile="jining-showcase")
+    else:
+        features.update(surfaces=[*extra_surface,*mapped_surfaces(xml)],profile="regional-art")
     with tempfile.TemporaryDirectory(prefix="lifelog-tinyworlds-") as work:
         d=Path(work)
         inp=d/"job.json"

@@ -155,7 +155,28 @@ def _catalog(root):
     return regions
 
 
-def install(request,progress,fetch=None):
+def _terrain_status(map_file, bounds, progress, fetch):
+    path=map_file.with_name(map_file.name.removesuffix(".osm.gz")+".scene-surfaces.json.gz")
+    if path.is_file():
+        return {"landcover":"worldcover","landcover_bytes":path.stat().st_size}
+    if fetch is None:
+        return {"landcover":"osm","landcover_bytes":0}
+    progress("download_landcover")
+    try:
+        art=fetch(bounds)
+        if (not isinstance(art,dict) or art.get("version")!=1 or art.get("profile")!="regional-art"
+                or not isinstance(art.get("surfaces"),list) or len(art["surfaces"])>6000):
+            raise ValueError("卫星地表格式异常。")
+        encoded=json.dumps(art,separators=(",",":"),allow_nan=False).encode()
+        if len(encoded)>5_000_000:raise ValueError("卫星地表包过大。")
+        packed=gzip.compress(encoded,compresslevel=5,mtime=0)
+        _atomic(path,packed)
+        return {"landcover":"worldcover","landcover_bytes":len(packed)}
+    except (OSError,ValueError,TypeError,KeyError):
+        return {"landcover":"osm","landcover_bytes":0}
+
+
+def install(request,progress,fetch=None,terrain_fetch=None):
     name=request.get("area_name","")
     if not isinstance(name,str) or not LABEL.fullmatch(name.strip()):
         raise ValueError("请给地图取一个 2–22 字的本地名称。")
@@ -167,11 +188,15 @@ def install(request,progress,fetch=None):
     ident="pack-"+hashlib.sha256(json.dumps(bounds).encode()).hexdigest()[:14]
     filename=root/"regions"/(ident+".osm.gz")
     regions=_catalog(root)
+    if terrain_fetch is None and fetch is None:
+        from .worldcover import fetch_landcover
+        terrain_fetch=fetch_landcover
     for entry in regions:
         if entry.get("city")==name and entry.get("id")!=ident:
             raise ValueError("此名称已保存了另一片区域，请另取名。")
         if entry.get("id")==ident and filename.is_file():
-            return {"entry":entry,"cached":True}
+            terrain=_terrain_status(filename,bounds,progress,terrain_fetch)
+            return {"entry":entry,"cached":True,**terrain}
     if len(regions)>=MAX_PACKS:raise ValueError("最多保存 96 个地区地图。")
     root.mkdir(parents=True,exist_ok=True)
     filename.parent.mkdir(parents=True,exist_ok=True)
@@ -186,4 +211,5 @@ def install(request,progress,fetch=None):
            "source":"OpenStreetMap / Overpass","stats":stats,"downloaded_at":int(time.time())}
     out=[x for x in regions if x.get("id")!=ident]+[entry]
     _atomic(root/"regions.json",json.dumps({"regions":out},ensure_ascii=False,separators=(",",":")).encode())
-    return {"entry":entry,"cached":False}
+    terrain=_terrain_status(filename,bounds,progress,terrain_fetch)
+    return {"entry":entry,"cached":False,**terrain}
