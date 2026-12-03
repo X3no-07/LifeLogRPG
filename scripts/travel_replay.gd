@@ -1,8 +1,11 @@
 extends Node2D
 signal return_requested
+const JournalEventHud = preload("res://scripts/journal_event_hud.gd")
 const MAP = preload("res://scenes/diary_replay.tscn")
 const CLOCK = preload("res://scripts/playback.gd")
 const MODES := {"walking":"步行","bicycling":"骑车","driving":"开车","bus":"公交","subway":"地铁","train":"火车"}
+var _event_hud: CanvasLayer
+var _events: Array=[]
 var replay_path: String
 var duration: float
 var legs: Array
@@ -13,11 +16,14 @@ var map_replay: Node
 var slider: HSlider
 var pause_button: Button
 var speed_button: Button
+var camera_button: Button
+var local_camera := false
 var label: Label
 
 func _ready() -> void:
     var payload: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(replay_path))
     legs=payload["legs"]
+    _events=payload.get("events",[])
     duration=float(payload["duration"])
     font=SystemFont.new()
     font.font_names=PackedStringArray(["Microsoft YaHei UI","Noto Sans CJK SC","Noto Sans CJK JP","Segoe UI"])
@@ -25,6 +31,8 @@ func _ready() -> void:
     add_child(clock)
     clock.setup(duration,0.25,8.0,1.0)
     _controls()
+    _event_hud=JournalEventHud.new()
+    add_child(_event_hud)
     clock.start()
     _present()
 
@@ -48,15 +56,31 @@ func _present() -> void:
             map_replay.replay_path=replay_path.get_base_dir().path_join(leg["scene"])
             map_replay.external_clock=true
             map_replay.travel_mode=str(leg["mode"])
-            map_replay.stage_caption="%d/%d · %s" % [i+1,legs.size(),("道路走廊" if leg.get("buffer",false) else "路线回放")]
+            map_replay.stage_caption="%d/%d · %s" % [i+1,legs.size(),("到站停留" if leg.get("hold",false) else ("道路走廊" if leg.get("buffer",false) else "路线回放"))]
+            map_replay.local_camera=local_camera
             add_child(map_replay)
     if is_instance_valid(map_replay):
         map_replay.travel_tick(clampf(now-float(leg["t0"]),0,float(leg["t1"])-float(leg["t0"])),clock.is_playing)
+    _sync_camera_button()
+    _event_hud.update(_events,now)
     slider.set_value_no_signal(now)
     pause_button.text="暂停" if clock.is_playing else "播放"
     speed_button.text="×%.2f" % clock.play_speed
     label.text="%05.1f / %.1f 秒" % [now,duration]
     queue_redraw()
+
+func _toggle_camera() -> void:
+    if not is_instance_valid(map_replay): return
+    local_camera=not local_camera
+    map_replay.set_local_camera(local_camera)
+    _sync_camera_button()
+
+func _sync_camera_button() -> void:
+    var available:=is_instance_valid(map_replay)
+    camera_button.disabled=not available
+    camera_button.set_pressed_no_signal(local_camera and available)
+    camera_button.text=("镜头：局部" if local_camera else "镜头：全景") if available else "交通过场"
+    camera_button.tooltip_text="点击或按 C，在全景和局部跟随之间切换" if available else "过场不显示地图；进入下一段地图后恢复所选镜头"
 
 func _draw() -> void:
     if stage<0 or legs[stage]["kind"]!="transit": return
@@ -95,6 +119,8 @@ func _controls() -> void:
     speed_button=_button(layer,"×1",Vector2(227,708),Vector2(78,43),func():
         clock.set_speed(.25 if clock.play_speed>=8 else clock.play_speed*2))
     _button(layer,"返回路线",Vector2(1138,708),Vector2(118,43),func(): return_requested.emit())
+    camera_button=_button(layer,"镜头：全景",Vector2(889,26),Vector2(139,41),_toggle_camera)
+    camera_button.toggle_mode=true
     slider=HSlider.new()
     slider.position=Vector2(320,708); slider.size=Vector2(650,31)
     slider.max_value=duration; slider.step=.01
@@ -131,6 +157,7 @@ func _unhandled_key_input(event:InputEvent) -> void:
             KEY_ESCAPE: return_requested.emit()
             KEY_SPACE: _toggle()
             KEY_R: clock.reset()
+            KEY_C: _toggle_camera()
             KEY_RIGHT: clock.seek_to(clock.current_time+3)
             KEY_LEFT: clock.seek_to(clock.current_time-3)
             KEY_UP: clock.set_speed(clock.play_speed*2)

@@ -93,3 +93,9 @@ godot --path . --log=res://saved_logs/hangzhou_zero_key.json
 当前桌面入口使用本地 OSM 数据。输入日记后先确认地点，并可修改每站到下一站的出行方式；缺省为步行。骑行和开车走各自的路网，开车超过 2 公里时展示沿路范围。公交、地铁、火车按离线数据中的有向站序匹配，换乘站须明确写出，不提供实时时刻表或自动换乘查询。
 
 离线地图由发行包提供，开发时放在 `data/`，Windows 便携包中放在 `runtime/data/`。上海站序可用 `PYTHONPATH=. python tools/make_transit_index.py shanghai.pbf shanghai-transit.json` 从同一份 OSM 提取包生成（需 Python osmium）。地图数据 © OpenStreetMap contributors；济宁建筑另用 Overture Maps 和 CNBH-10m，发行包内附来源说明。Windows 导出请先安装对应版本的 Godot 导出模板。
+
+### 日记事件、镜头和本机历史
+
+日记在站点后写「停留 5 分钟，说：“走，去逛逛。”」即可在回放里停下来，显示引号内原话后再继续走。停留时间按总回放时长压缩，不凭空生成对白。
+看地图时点击右上「镜头」或按 `C`，在当前段全景与局部跟随间切换，进度不变。公共交通过场不显示地图；后续地图段恢复所选镜头。
+输入界面右上「历史存档」可重播已经生成的本机记录，不需要再次烘焙。

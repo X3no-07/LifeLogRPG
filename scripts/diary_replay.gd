@@ -1,5 +1,6 @@
 extends Node2D
 signal return_requested
+const JournalEventHud = preload("res://scripts/journal_event_hud.gd")
 const Walker = preload("res://scripts/player.gd")
 const Timeline = preload("res://scripts/playback.gd")
 const CAP = Color("#101b26")
@@ -7,6 +8,9 @@ const GOLD = Color("#ffe294")
 const ICE = Color("#b4fffb")
 const ZOOM = 1.6
 const VIEW = Rect2(0, 0, 1280, 782)
+const FOLLOW_ZOOM := 2.5
+var _event_hud: CanvasLayer
+var _events: Array=[]
 var replay_path: String
 var external_clock := false
 var travel_mode := "walking"
@@ -39,6 +43,10 @@ var canvas: CanvasLayer
 var slider: HSlider
 var pause_button: Button
 var speed_button: Button
+var camera_button: Button
+var local_camera := false
+var _map_view_scale := 1.0
+var _map_view_offset := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -51,7 +59,10 @@ func _ready() -> void:
     add_child(player)
     player.build(30)
     player.z_index = 10
-    if not external_clock: _controls()
+    if not external_clock:
+        _controls()
+        _event_hud=JournalEventHud.new()
+        add_child(_event_hud)
     _load_route()
 
 func _read_image(s: String) -> Image:
@@ -77,6 +88,7 @@ func _load_route() -> void:
     base = ImageTexture.create_from_image(_read_image(folder.path_join("iso-ground.png")))
     points = payload["points"]
     named_stops = payload["stops"]
+    _events=payload.get("events",[])
     for x in points:
         screen_points.append(Vector2(x[0], x[1]) * ZOOM)
     _sample_hidden_dashes()
@@ -118,12 +130,36 @@ func _position_at(t: float) -> void:
     var f := clampf((t - float(a[2])) / maxf(0.0001, float(b[2])-float(a[2])), 0.0, 1.0)
     foot = screen_points[cached_index].lerp(screen_points[cached_index+1], f)
     var heading := screen_points[cached_index+1] - screen_points[cached_index]
-    player.position = foot.round()
+    _sync_camera()
     player.visible = travel_mode=="walking"
     var moving:bool=travel_playing if external_clock else playback.is_playing
     player.set_walk_state(heading, moving and heading.length_squared() > 0.2)
     covered = _masked(foot)
     player.modulate = Color(0.33, 1.0, 0.95, 0.63) if covered else Color.WHITE
+
+# World-space calculations (including occlusion) never depend on the camera.
+# Pixel-align the translation, and clamp to the image bounds at either edge.
+static func follow_offset(target: Vector2) -> Vector2:
+    var extent := VIEW.size * FOLLOW_ZOOM
+    return (VIEW.size * .5 - target * FOLLOW_ZOOM).clamp(VIEW.size - extent, Vector2.ZERO).round()
+
+func set_local_camera(enabled: bool) -> void:
+    local_camera=enabled
+    if is_instance_valid(camera_button):
+        camera_button.text="镜头：局部" if enabled else "镜头：全景"
+        camera_button.button_pressed=enabled
+    _sync_camera()
+    queue_redraw()
+
+func replay_screen_position() -> Vector2:
+    return (foot * _map_view_scale + _map_view_offset).round()
+
+func _sync_camera() -> void:
+    _map_view_scale=FOLLOW_ZOOM if local_camera else 1.0
+    _map_view_offset=follow_offset(foot) if local_camera else Vector2.ZERO
+    if is_instance_valid(player):
+        player.position=replay_screen_position()
+        player.scale=Vector2.ONE * _map_view_scale
 
 func travel_tick(t:float,moving:bool) -> void:
     travel_playing=moving
@@ -135,6 +171,7 @@ func _process(dt: float) -> void:
     elapsed += dt
     playback.update(dt)
     _position_at(playback.current_time)
+    if is_instance_valid(_event_hud): _event_hud.update(_events,playback.current_time)
     total_frames += 1
     if covered:
         obscured_frames += 1
@@ -146,6 +183,7 @@ func _process(dt: float) -> void:
 func _draw() -> void:
     if base == null:
         return
+    draw_set_transform(_map_view_offset, 0.0, Vector2.ONE * _map_view_scale)
     draw_texture_rect(base, VIEW, false)
     if screen_points.size() >= 2:
         draw_polyline(screen_points, Color("#213e42"), 7.0, false)
@@ -182,6 +220,7 @@ func _draw() -> void:
         draw_rect(Rect2(foot+Vector2(-8,-20),Vector2(15,9)),Color("#a1bdc3"))
         draw_rect(Rect2(foot+Vector2(-11,-4),Vector2(6,4)),Color("#17282e"))
         draw_rect(Rect2(foot+Vector2(6,-4),Vector2(6,4)),Color("#17282e"))
+    draw_set_transform(Vector2.ZERO)
     draw_style_box(_pill(Color("#11242d")) ,Rect2(26,23,279,91))
     draw_string(font,Vector2(47,53),"LIFELOG RPG     /     0 KEY",HORIZONTAL_ALIGNMENT_LEFT,-1,14,ICE)
     draw_string(font,Vector2(47,91),city_name+" · "+("像素回放" if stage_caption.is_empty() else stage_caption),HORIZONTAL_ALIGNMENT_LEFT,-1,26,Color.WHITE)
@@ -220,6 +259,9 @@ func _controls() -> void:
         playback.set_speed(1.0 if playback.play_speed >= 4 else playback.play_speed*2)
     )
     _button("返回路线",Vector2(1138,708),Vector2(118,42),func(): return_requested.emit())
+    camera_button=_button("镜头：全景",Vector2(889,26),Vector2(139,41),func(): set_local_camera(not local_camera))
+    camera_button.toggle_mode=true
+    camera_button.tooltip_text="点击或按 C，在全景和局部跟随之间切换"
     slider=HSlider.new()
     slider.position=Vector2(320,709)
     slider.size=Vector2(650,31)
@@ -251,6 +293,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
                 if playback.is_finished(): playback.reset()
                 else: playback.toggle()
             KEY_R: playback.reset()
+            KEY_C: set_local_camera(not local_camera)
             KEY_ESCAPE: return_requested.emit()
             KEY_RIGHT: playback.seek_to(playback.current_time+3.0)
             KEY_LEFT: playback.seek_to(playback.current_time-3.0)

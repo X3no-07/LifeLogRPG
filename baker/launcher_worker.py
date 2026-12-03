@@ -51,9 +51,11 @@ def _review(request):
     with open_index(_map_file(request)) as index:
         index.add_pins(request.get("pins",[]))
         if action=="preview":
+            from .diary_events import mask_quotes
             from .multimodal import annotate
-            result=index.preview(raw.strip())
-            annotate(raw.strip(),result["stops"])
+            diary_route=mask_quotes(raw.strip())
+            result=index.preview(diary_route)
+            annotate(diary_route,result["stops"])
             return result
         return {"candidates":index.search(raw.strip())}
 
@@ -110,7 +112,9 @@ def _bake(request: Dict[str, Any], progress: Callable[[str], None]) -> Path:
     log_path = Path(output) / "iso.json"
     from .buildings_overlay import augment
     scene,release=augment(generator._render_ctx["osm"],city,cached.parent)
-    render(generator.diary_plan, scene, duration, city, log_path, building_release=release)
+    from .diary_events import events_for_stops
+    events=events_for_stops(text,[s["name"] for s in generator.diary_plan["stops"]])
+    render(generator.diary_plan, scene, duration, city, log_path, building_release=release, events=events)
     return log_path
 
 

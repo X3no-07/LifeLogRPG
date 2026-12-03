@@ -1,5 +1,6 @@
 extends "res://scripts/launcher_ui.gd"
 const TravelScene := preload("res://scripts/travel_replay.gd")
+const ReplayHistory := preload("res://scripts/replay_history.gd")
 const ReplayScene := preload("res://scenes/diary_replay.tscn")
 const START_WORKER := "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('baker.launcher_worker',run_name='__main__',alter_sys=True)"
 const BAKE_TIMEOUT_SECONDS := 180
@@ -22,6 +23,8 @@ var _temporary_pins: Array = []
 func _ready() -> void:
     super._ready()
     run_requested.connect(_preview)
+    history_requested.connect(_show_saved_replays)
+    history_replay_requested.connect(_play_saved_replay)
     search_requested.connect(_search)
     review_approved.connect(_confirmed)
     pin_map_requested.connect(_make_pin_map)
@@ -49,8 +52,21 @@ func _close_replay() -> void:
     _replay_scene.queue_free()
     _replay_scene=null
     show()
-    if review.visible: route_list.grab_focus()
+    if history_view.visible: history_list.grab_focus()
+    elif review.visible: route_list.grab_focus()
     else: diary.grab_focus()
+
+func _show_saved_replays() -> void:
+    if busy or is_instance_valid(_replay_scene): return
+    show_history(ReplayHistory.scan())
+
+func _play_saved_replay(job:String) -> void:
+    if busy or not history_view.visible or is_instance_valid(_replay_scene): return
+    var entry:=ReplayHistory.inspect(job,true)
+    if entry.is_empty():
+        set_history_status("这条存档缺失或损坏，无法播放。",true)
+        return
+    _open_replay(entry["path"])
 
 func _preview(input:String,duration:float,city_name:String) -> void:
     _draft=input

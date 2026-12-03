@@ -4,6 +4,8 @@ const LEG_LABELS := ["步行","骑车","开车","公交","地铁","火车","请�
 var mode_picker: OptionButton
 signal run_requested(diary: String, duration: float, city: String)
 signal cancel_requested
+signal history_requested
+signal history_replay_requested(job: String)
 signal search_requested(query: String)
 signal review_approved(places: Array)
 signal pin_map_requested(focus: Dictionary)
@@ -24,6 +26,12 @@ const HANGZHOU := "下午先去雷峰塔，沿西湖边走到柳浪闻莺歇了�
 var diary: TextEdit
 var city: OptionButton
 var status: Label
+var history_view: VBoxContainer
+var history_button: Button
+var history_list: ItemList
+var history_status: Label
+var history_play: Button
+var history_entries: Array = []
 var button: Button
 var cancel: Button
 var duration: SpinBox
@@ -107,6 +115,7 @@ func _ready() -> void:
         _switch_city(2)
     _build_review()
     _build_pin_view()
+    _build_history()
     set_busy(false)
 
 
@@ -139,7 +148,13 @@ func _build_form() -> void:
     form_stage=body
     body.add_theme_constant_override("separation", 14)
     _form_views.add_child(body)
-    body.add_child(_label("生成回放", 30, WHITE))
+    var top_row:=HBoxContainer.new()
+    body.add_child(top_row)
+    top_row.add_child(_label("生成回放",30,WHITE))
+    top_row.add_child(_spacer())
+    history_button=_button("历史存档")
+    history_button.pressed.connect(func(): history_requested.emit())
+    top_row.add_child(history_button)
     hint=_label("输入日记，识别地点并确认路线。无需 Key。",15,MUTED)
     hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     body.add_child(hint)
@@ -215,7 +230,7 @@ func _sync_submit() -> void:
         button.disabled=busy or diary.text.strip_edges().is_empty() or diary.text.length()>600
 
 func _submit() -> void:
-    if busy or review.visible or pin_view.visible: return
+    if busy or review.visible or pin_view.visible or history_view.visible: return
     var text:=diary.text.strip_edges()
     if text.is_empty() or text.length()>600:
         show_status("请输入一段 600 字以内的日记。",true)
@@ -229,6 +244,7 @@ func set_busy(b:bool) -> void:
     city.disabled=b
     duration.editable=not b
     example_button.disabled=b
+    history_button.disabled=b
     cancel.visible=b
     spin.visible=b
     button.text="正在识别…" if b else "识别地点"
@@ -242,7 +258,10 @@ func show_status(message:String,error:bool=false) -> void:
 
 func _unhandled_key_input(event:InputEvent) -> void:
     if event is InputEventKey and event.pressed and not event.echo:
-        if event.keycode==KEY_ESCAPE and pin_view.visible:
+        if event.keycode==KEY_ESCAPE and history_view.visible:
+            _close_history()
+            get_viewport().set_input_as_handled()
+        elif event.keycode==KEY_ESCAPE and pin_view.visible:
             _close_pin_view()
             get_viewport().set_input_as_handled()
         elif event.keycode==KEY_ESCAPE and review.visible:
@@ -251,7 +270,7 @@ func _unhandled_key_input(event:InputEvent) -> void:
         elif (event.keycode==KEY_ENTER or event.keycode==KEY_KP_ENTER) and (event.ctrl_pressed or event.meta_pressed):
             if review.visible and not accept_route.disabled:
                 review_approved.emit(places.duplicate(true))
-            elif not review.visible:
+            elif not review.visible and not history_view.visible:
                 _submit()
             get_viewport().set_input_as_handled()
 
@@ -726,3 +745,63 @@ func _leave_review() -> void:
         return
     _switch_review(false)
     diary.grab_focus()
+
+func _build_history() -> void:
+    history_view=VBoxContainer.new()
+    history_view.add_theme_constant_override("separation",12)
+    _form_views.add_child(history_view)
+    history_view.hide()
+    var header:=HBoxContainer.new()
+    history_view.add_child(header)
+    header.add_child(_label("历史存档",30,WHITE))
+    header.add_child(_spacer())
+    var close:=_button("返回日记")
+    close.pressed.connect(_close_history)
+    header.add_child(close)
+    history_view.add_child(_label("成功生成的回放会留在本机。打开旧存档，不用重新算路线。",15,MUTED))
+    history_list=_list(210)
+    history_list.item_selected.connect(func(_i:int): history_play.disabled=false)
+    history_list.item_activated.connect(func(_i:int): _play_history())
+    history_view.add_child(history_list)
+    var bottom:=HBoxContainer.new()
+    bottom.add_theme_constant_override("separation",12)
+    history_view.add_child(bottom)
+    history_status=_label("",14,MUTED)
+    history_status.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    history_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+    bottom.add_child(history_status)
+    history_play=_button("播放存档",true)
+    history_play.pressed.connect(_play_history)
+    bottom.add_child(history_play)
+
+func show_history(result: Dictionary) -> void:
+    history_entries=result.get("entries",[])
+    history_list.clear()
+    for entry in history_entries:
+        history_list.add_item("%s  ·  %s  ·  %s" % [entry["date"], entry["city"], entry["route"]])
+        history_list.set_item_tooltip(history_list.item_count-1,"%s · %s · %.0f 秒" % [entry["city"],entry["route"],entry["duration"]])
+    var msg:="还没有可播放的存档。" if history_entries.is_empty() else "本机存档：%d 条。双击也可播放。" % history_entries.size()
+    if result.get("limited",false): msg+=" 仅列出近期存档。"
+    var damaged:=int(result.get("damaged",0))
+    if damaged>0: msg+=" 有 %d 条存档缺失或损坏，已跳过。" % damaged
+    set_history_status(msg)
+    form_stage.hide()
+    history_view.show()
+    history_play.disabled=history_entries.is_empty()
+    if not history_entries.is_empty():
+        history_list.select(0)
+        history_list.grab_focus()
+
+func set_history_status(message: String,error:bool=false) -> void:
+    history_status.text=message
+    history_status.add_theme_color_override("font_color",ERROR if error else MUTED)
+
+func _play_history() -> void:
+    var i:=_selected(history_list)
+    if i>=0 and i<history_entries.size():
+        history_replay_requested.emit(history_entries[i]["id"])
+
+func _close_history() -> void:
+    history_view.hide()
+    form_stage.show()
+    history_button.grab_focus()

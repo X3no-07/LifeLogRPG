@@ -236,6 +236,45 @@ def plan_legs(root,text,hits,modes,extra=()):
             raise ValueError(f"第 {i+1} 段（{pair[0][0]} → {pair[1][0]} · {MODES[mode]}）：{e}") from e
     return legs
 
+def _staged_events(legs,hits,events):
+    """Attach holds at the stop, not on a moving transit cutscene."""
+    by_stop=defaultdict(list)
+    for e in events:
+        by_stop[e["stop_index"]].append(e)
+    standing={}
+    for i,es in sorted(by_stop.items()):
+        if i and legs[i-1]["kind"]=="map":
+            legs[i-1].setdefault("events",[]).extend({**e,"stop_index":1} for e in es)
+        elif i<len(legs) and legs[i]["kind"]=="map":
+            legs[i].setdefault("events",[]).extend({**e,"stop_index":0} for e in es)
+        else:
+            name,(_,_,node,(lon,lat),_)=hits[i]
+            pose=dict(osm_node=node,lon=lon,lat=lat,m=0.0)
+            stop=dict(name=name,route_node=node,arrival_m=0.0)
+            standing[i]=dict(kind="map",mode="walking",hold=True,buffer=False,meters=0,start=name,end=name,
+                timing_distance=0.0,plan=dict(stops=[stop],waypoints=[pose],total_m=0),events=[{**e,"stop_index":0} for e in es])
+    result=[]
+    for i in range(len(legs)+1):
+        if i in standing:result.append(standing[i])
+        if i<len(legs):result.append(legs[i])
+    return result
+
+def _stage_times(legs,duration,events):
+    weights=[a["timing_distance"]/VELOCITY[a["mode"]] for a in legs]
+    if not events:
+        minimum=min(1.65,duration/(2*len(legs)))
+        return [minimum+(duration-minimum*len(legs))*q/sum(weights) for q in weights]
+    from .diary_events import apportion,event_min
+    flat=[]
+    for a,q in zip(legs,weights):
+        if not a.get("hold"): flat.append((a,None,q,1.3 if a["kind"]=="transit" else .85))
+        for e in a.get("events",[]):flat.append((a,e,e["seconds"],event_min(e)))
+    tot=defaultdict(float)
+    for (a,e,_,_),d in zip(flat,apportion(duration,[q[2] for q in flat],[q[3] for q in flat])):
+        tot[id(a)]+=d
+        if e is not None:e["play_seconds"]=d
+    return [tot[id(a)] for a in legs]
+
 def bake(text,hits,modes,city,cached,output,duration,progress):
     from .modes.zero_key_text import _read_osm
     from .city_pack import read_city_pack
@@ -252,9 +291,10 @@ def bake(text,hits,modes,city,cached,output,duration,progress):
     if city=="上海" and rail.is_file():
         extra=json.loads(rail.read_text(encoding="utf-8"))
     legs=plan_legs(root,text,hits,modes,extra)
-    # A short minimum keeps transfers readable and avoids empty cutscenes.
-    w=[a['timing_distance']/VELOCITY[a['mode']] for a in legs]
-    minimum=min(1.65,duration/(2*len(legs)))
+    from .diary_events import events_for_stops
+    events=events_for_stops(text,[h[0] for h in hits])
+    if events: legs=_staged_events(legs,hits,events)
+    durations=_stage_times(legs,duration,events)
     if any(a['kind']=="map" for a in legs):
         scene,release=augment(parse_overpass(parse_osm_api_xml(ET.tostring(root,encoding="unicode"))),city,cached.parent)
     progress("render")
@@ -262,10 +302,10 @@ def bake(text,hits,modes,city,cached,output,duration,progress):
     o.mkdir(parents=True,exist_ok=True)
     t=0.0
     records=[]
-    for i,(a,weight) in enumerate(zip(legs,w)):
-        dur=minimum+(duration-minimum*len(w))*weight/sum(w)
+    global_events=[]
+    for i,(a,dur) in enumerate(zip(legs,durations)):
         end=duration if i==len(legs)-1 else t+dur
-        leg={k:v for k,v in a.items() if k not in {"plan","timing_distance"}}
+        leg={k:v for k,v in a.items() if k not in {"plan","timing_distance","events"}}
         leg.update(t0=t,t1=end)
         if a['kind']=="map":
             out=o/str(i)
@@ -273,9 +313,14 @@ def bake(text,hits,modes,city,cached,output,duration,progress):
             p=out/'iso.json'
             leg["scene"]=str(i)+"/iso.json"
             render(a['plan'],scene,end-t,city,p,building_release=release,
-                buffer_m=50 if a['buffer'] else 0)
+                buffer_m=50 if a['buffer'] else 0,events=a.get("events",()),locked_events=True)
+            if a.get("events"):
+                for e in json.loads(p.read_text(encoding="utf-8"))["events"]:
+                    global_events.append({**e,"t0":e["t0"]+t,"t1":e["t1"]+t})
         records.append(leg)
         t=end
     p=o/"travel.json"
-    p.write_text(json.dumps(dict(kind="travel",city=city,duration=duration,legs=records),ensure_ascii=False),encoding="utf-8")
+    payload=dict(kind="travel",city=city,duration=duration,legs=records)
+    if global_events:payload["events"]=global_events
+    p.write_text(json.dumps(payload,ensure_ascii=False),encoding="utf-8")
     return p
