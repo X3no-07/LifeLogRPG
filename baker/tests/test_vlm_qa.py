@@ -76,7 +76,7 @@ class TestRenderPreview:
 
     def test_render_p13(self, tmp_path):
         # 找现有 log
-        log_path = Path(__file__).resolve().parent.parent.parent / "saved_logs" / "log_p13.json"
+        log_path = Path(__file__).resolve().parent.parent.parent / "archive" / "legacy-player" / "saved_logs" / "log_p13.json"
         if not log_path.exists():
             pytest.skip("log_p13.json not generated yet")
         out = tmp_path / "preview.png"
@@ -91,7 +91,7 @@ class TestRunQAMocked:
 
     def test_successful_qa(self, tmp_path):
         from baker.vlm_qa import run_qa
-        log_path = Path(__file__).resolve().parent.parent.parent / "saved_logs" / "log_p13.json"
+        log_path = Path(__file__).resolve().parent.parent.parent / "archive" / "legacy-player" / "saved_logs" / "log_p13.json"
         if not log_path.exists():
             pytest.skip("log_p13.json not generated yet")
         out_dir = tmp_path / "qa"
@@ -121,7 +121,7 @@ class TestRunQAMocked:
 
     def test_qa_with_issues(self, tmp_path):
         from baker.vlm_qa import run_qa
-        log_path = Path(__file__).resolve().parent.parent.parent / "saved_logs" / "log_p13.json"
+        log_path = Path(__file__).resolve().parent.parent.parent / "archive" / "legacy-player" / "saved_logs" / "log_p13.json"
         if not log_path.exists():
             pytest.skip("log_p13.json not generated yet")
         out_dir = tmp_path / "qa"
@@ -146,7 +146,7 @@ class TestRunQAMocked:
 
     def test_qa_api_error(self, tmp_path):
         from baker.vlm_qa import run_qa
-        log_path = Path(__file__).resolve().parent.parent.parent / "saved_logs" / "log_p13.json"
+        log_path = Path(__file__).resolve().parent.parent.parent / "archive" / "legacy-player" / "saved_logs" / "log_p13.json"
         if not log_path.exists():
             pytest.skip("log_p13.json not generated yet")
         out_dir = tmp_path / "qa"
@@ -164,7 +164,7 @@ class TestRunQAMocked:
 
     def test_qa_url_includes_group_id(self, tmp_path):
         from baker.vlm_qa import run_qa
-        log_path = Path(__file__).resolve().parent.parent.parent / "saved_logs" / "log_p13.json"
+        log_path = Path(__file__).resolve().parent.parent.parent / "archive" / "legacy-player" / "saved_logs" / "log_p13.json"
         if not log_path.exists():
             pytest.skip("log_p13.json not generated yet")
         out_dir = tmp_path / "qa"
@@ -185,7 +185,7 @@ class TestRunQAMocked:
     def test_qa_no_group_id_in_url(self, tmp_path):
         """空 group_id 时不应该 append groupId"""
         from baker.vlm_qa import run_qa
-        log_path = Path(__file__).resolve().parent.parent.parent / "saved_logs" / "log_p13.json"
+        log_path = Path(__file__).resolve().parent.parent.parent / "archive" / "legacy-player" / "saved_logs" / "log_p13.json"
         if not log_path.exists():
             pytest.skip("log_p13.json not generated yet")
         out_dir = tmp_path / "qa"

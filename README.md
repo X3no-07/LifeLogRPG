@@ -29,6 +29,12 @@ python -m pytest baker/tests/
 godot --headless --path . --editor --import --quit
 ```
 
+## 项目目录与旧版归档
+
+- [开发与 Windows 发布检查](HANDOFF.md)
+- [现行启动器、地图和回放接口](INTERFACES.md)
+- [不参与打包的旧播放器与样例](archive/legacy-player/README.md)
+
 ### 日记事件、镜头和本机历史
 
 日记在站点后写「停留 5 分钟，说：“走，去逛逛。”」即可在回放里停下来，显示引号内原话后再继续走。停留时间按总回放时长压缩，不凭空生成对白。

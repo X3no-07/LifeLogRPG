@@ -58,7 +58,7 @@ const SHANGHAI := "下午先去豫园逛了逛，接着走到外滩看黄浦江�
 const JINING := "从济宁测试点步行到济宁太白路万达广场。"
 const HANGZHOU := "下午先去雷峰塔，沿西湖边走到柳浪闻莺歇了一会儿，最后逛了钱王祠。"
 
-# --- 玻璃（与播放器 scripts/ui.gd 同一套） ---
+# --- 玻璃（启动器与当前回放界面的配色一致） ---
 const GLASS_SHADER := preload("res://scripts/glass.gdshader")
 var GLASS_TINT := Color(0.07, 0.11, 0.15, 0.42)
 var GLASS_TINT_STRONG := Color(0.06, 0.10, 0.13, 0.55)
@@ -983,7 +983,7 @@ func _spacer() -> Control:
     return c
 
 # =====================================================================
-#  玻璃件（与播放器 scripts/ui.gd 同一套）
+#  玻璃件（启动器与当前回放界面的配色一致）
 # =====================================================================
 
 # 玻璃面板：PanelContainer（空 stylebox）+ 满幅 ColorRect（玻璃 shader）+ 内容。

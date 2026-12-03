@@ -1,6 +1,7 @@
 """Godot 播放器用渲染图当底图的约定测试 (P1.4)。
 
-Godot 端 (scripts/world.gd) 依赖 baker 的两个约定, 在这里锁死:
+旧原型的 Godot 端 (见 archive/legacy-player) 依赖 baker 的约定，
+此文件保留原型兼容性检查，并验证当前回放镜头和唯一启动入口:
 1. write() 在 JSON 旁边出一张同名 _map.png, 尺寸 = 网格 x 16px/格
    (跟 tile_size 一致, Godot 里 Sprite2D 不用缩放就能跟路线坐标重合)。
 2. GDScript 接线存在: loader.gd 派生 _map.png 路径, world.gd 优先加载
@@ -71,7 +72,8 @@ def test_render_firered_map_size_is_grid_times_16():
 
 
 def _read_gd(name):
-    return (REPO / "scripts" / name).read_text(encoding="utf-8")
+    folder = "archive/legacy-player/scripts" if name in {"loader.gd", "world.gd"} else "scripts"
+    return (REPO / folder / name).read_text(encoding="utf-8")
 
 
 def test_loader_exposes_map_image_path():

@@ -1,40 +1,17 @@
-# 美术交接方案
+# 当前开发交接
 
-> 这里是历史美术原型记录，不是当前启动指南。当前入口和画法见 [README](README.md)。
+## 从哪开始
 
-第一阶段以王府井实景样片校准人物、道路、建筑和地名的统一样式，再将这一套规则扩展到其他街区。当前播放器使用 [Kenney 城市角色图集](assets/characters/CREDITS.md)，支持四向行走和外观选项。替换为原创主角时，可沿用相同的脚底锚点和动画状态。
+- 玩家按 [快速体验](README.md#快速体验) 操作。唯一默认场景是 `scenes/launcher.tscn`；不要拿旧的样例 JSON 当作当前启动方式。
+- 改启动和日记：`scripts/launcher.gd`、`scripts/launcher_ui.gd`、`baker/launcher_worker.py`。
+- 改视觉：`baker/desktop_tinyworlds.py` 和 `runtime_tinyworlds/build_region.mjs` 管场景；`scripts/diary_replay.gd` 管播放；`scripts/player.gd` 和 `scripts/pixel_transport.gd` 管人物和交通素材。
+- 临时地图、试玩录屏、构建产物和 API Key 放在本地，不进 Git；`saved_logs/` 是历史烘焙工具的本地输出路径，不是现行回放历史。
+- 资源署名见 [角色素材](assets/characters/CREDITS.md)、[Tinyworlds 上游许可证](runtime_tinyworlds/upstream/LICENSE) 和各数据源的使用说明。旧原型只供查阅：[归档](archive/legacy-player/README.md)。
 
-## 第一批资产
+## Windows 无预置发布检查
 
-| 项目 | 交付规格 |
-|---|---|
-| 主角 | 透明 RGBA PNG 图集，48×96 px。每帧 16×24 px，四行从上到下为下、上、左、右，每行三帧为左脚迈步、站姿、右脚迈步。 |
-| 地图色板 | 路面用暖灰，老街屋顶用砖红，商圈屋顶用蓝灰，绿化用低饱和绿色。主角轮廓、路线和地名保持足够对比。 |
-| 实景样片 | 同一组北京坐标生成 30 秒回放。在王府井路段验证角色、街道和建筑，在故宫存档验证地图边缘和地名。 |
-
-角色各帧用同一个脚底中心对齐路线点，贴图采用最近邻采样。行走可从 6–8 FPS 试起，站立、暂停和换乘都有确定的显示帧。提供可编辑源文件和导出的 PNG，记录原创或第三方素材来源。
-
-## 接进现有项目
-
-1. **角色动画。** 在 `scripts/player.gd` 用 `AnimatedSprite2D` 加载图集和待机帧。`scripts/main.gd` 已根据路径区间更新朝向，可将朝向和播放状态传给角色。让捏脸逻辑与动画资源共用同一套节点，检查 `apply_avatar()` 后行走动画仍然可用。
-2. **实景地图。** `baker/render/firered.py` 负责道路、铺装、绿化、水体、地名和路线的绘制，`baker/render/vector_buildings.py` 负责屋顶和墙面样式。统一光照方向与描边宽度，并把边缘地名的位置向地图内侧调整。实景底图需用相同坐标重新烘焙，保持每格 16 px 和角色坐标的对齐。
-3. **备用图集与图标。** `scripts/world.gd` 优先读取存档旁边的 `_map.png`。缺少底图时使用 `assets/tiles/tile_sheet.png`，室内图标使用 `assets/tiles/interior_sheet.png`。预览工具也会读取单张图标，更新美术时一起维护图集和单图。
-
-## 验收
-
-用同一路线记录改动前后的中段画面。比较时固定坐标、地图数据和 1280×720、2 倍缩放的取景。下面的命令可以重建实景样片。
-
-```powershell
-python -m baker.cli --coords "116.41000000,39.90900000;116.41070921,39.90987430;116.41262098,39.91029054" --target-duration 30 --name log_wangfujing_art
-godot --path . --log=res://saved_logs/log_wangfujing_art.json
-```
-
-- 回放途经王府井喜悦购物中心并到达王府井书店。到站卡片显示已知名称及类别，地图标记和轮廓指向同一处。只有地图提供入口位置时才显示「地图标注入口」。
-- 主角四向可辨，脚底贴合路线，换方向时位置连续，停止时回到站姿。
-- 暂停、跳转、重播和换乘后，动画能跟上当前状态，捏脸结果能正常显示。
-- 放在同一个画面里，角色、道路、屋顶和地名都能辨认；故宫地图边缘的地名完整可读。
-- 新底图由游戏直接加载，备用 TileMap 和室内图标也能正常显示。
-
-## 后续制作
-
-首段样片确认后，再做 NPC 共用的身体模板、三种交通图标和对话框。随后将同一套地图色板扩展到不同地段，补充树木、铺装和水面的变体，并记录每套资源的用途和来源。
+1. 安装与项目匹配的 Godot 4.7 导出模板，用 `Windows Clean` 预设导出 `LifeLogRPG.exe`。单个 EXE **不是完整便携包**。
+2. 在一个**新的临时目录**组装发布文件：EXE 同级放 `runtime/`，内含当前版本的 `baker/`、`runtime_tinyworlds/` 和 `config.json`，以及已验证的 Windows Python（`python/pythonw.exe`，含 Pillow、requests 等依赖）和 Node（`node/node.exe`）。不要复制开发机的具体地图、个人文件、配置或运行缓存。
+3. 检查发布包没有 `data/`、`saved_logs/`、`archive/`、测试、虚拟环境和本地密钥。包内只包含通用程序、运行依赖、许可证和使用说明；不要在测试后用已有用户目录重新制包。
+4. 用新用户目录或干净环境启动，确认没有预置地图。下载一个公开片区，确认路线，断网重新生成并播放；再确认本机下载和回放历史可继续使用。若仅在云端验证了 Godot 资源包，要另记 **Windows 实机未测**。
+5. 跑 `python -m pytest baker/tests/`，再跑 Godot 编辑器导入检查。Windows EXE、ZIP 和录屏作为发布附件单独交付；不要提交到源码树。
