@@ -296,7 +296,7 @@ def bake(text,hits,modes,city,cached,output,duration,progress, *, downloaded_reg
     if events: legs=_staged_events(legs,hits,events)
     durations=_stage_times(legs,duration,events)
     if any(a['kind']=="map" for a in legs):
-        scene,release=augment(parse_overpass(parse_osm_api_xml(ET.tostring(root,encoding="unicode"))),city,cached.parent)
+        scene,release=augment(parse_overpass(parse_osm_api_xml(ET.tostring(root,encoding="unicode"))),city,cached.parent,map_path=cached)
     progress("render")
     o=Path(output)
     o.mkdir(parents=True,exist_ok=True)

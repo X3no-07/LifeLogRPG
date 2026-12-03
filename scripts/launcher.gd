@@ -95,6 +95,9 @@ func _pins_for_city() -> Array:
         # Fixed public QA starting point, not a geocoded home address or a saved user pin.
         merged.append({"name":"济宁测试点","kind":"pin","osm":"20261203001",
             "lon":116.6099138,"lat":35.40826595,"category":"user_pin"})
+    for demo_pin in bundled_example_pins(_route_city,_draft):
+        if not merged.any(func(p): return p.get("name")==demo_pin.get("name")):
+            merged.append(demo_pin)
     for temporary in _temporary_pins:
         merged=merged.filter(func(old): return old is Dictionary and old.get("name")!=temporary.get("name"))
         merged.append(temporary)

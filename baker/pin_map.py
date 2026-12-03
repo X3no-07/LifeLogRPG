@@ -47,7 +47,7 @@ def get_pin_map(city, cached, output_dir, request):
     w,s,e,n=bounds
     data=parse_overpass(parse_osm_api_xml(xml))
     from .buildings_overlay import augment
-    data,building_release=augment(data,city,cached.parent)
+    data,building_release=augment(data,city,cached.parent,map_path=cached)
     if not data.get("roads"): raise ValueError("这片离线地图没有道路，无法选点。")
     size=(1040, min(1000,max(650,round(1040*(n-s)/((e-w)*math.cos(math.radians((s+n)/2)))))))
     width,height=size

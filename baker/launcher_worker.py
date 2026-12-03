@@ -118,7 +118,7 @@ def _bake(request: Dict[str, Any], progress: Callable[[str], None]) -> Path:
     from .iso_art import render
     log_path = Path(output) / "iso.json"
     from .buildings_overlay import augment
-    scene,release=augment(generator._render_ctx["osm"],city,cached.parent)
+    scene,release=augment(generator._render_ctx["osm"],city,cached.parent,map_path=cached)
     from .diary_events import events_for_stops
     from .indoor_demo import mark_wanda_lobby
     names=[s["name"] for s in generator.diary_plan["stops"]]

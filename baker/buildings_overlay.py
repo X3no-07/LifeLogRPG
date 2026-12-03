@@ -6,10 +6,19 @@ from pathlib import Path
 def footprint_key(coords):
     return ";".join(f"{x:.7f},{y:.7f}" for x,y in coords)
 
-def augment(osm,city,data_dir):
-    if city!="济宁":
-        return osm,""
-    path=Path(data_dir)/"jining-overture-buildings.json.gz"
+def augment(osm, city, data_dir, *, map_path=None):
+    # A regional data file can opt in using its sibling `<id>.overture-buildings.json.gz`.
+    # Only the active map's exact filename is considered; never reuse a nearby city's data.
+    if map_path is not None and Path(map_path).name.endswith(".osm.gz"):
+        selected = Path(map_path)
+        path = selected.with_name(selected.name.removesuffix(".osm.gz") + ".overture-buildings.json.gz")
+        if not path.is_file() and city == "济宁" and selected.name == "jining.osm.gz":
+            path = Path(data_dir) / "jining-overture-buildings.json.gz"
+    elif city == "济宁":
+        path = Path(data_dir) / "jining-overture-buildings.json.gz"
+    else:
+        return osm, ""
+
     if not path.is_file():
         return osm,""
     try:
@@ -33,6 +42,7 @@ def augment(osm,city,data_dir):
             buildings.append(record)
         for record in data["additions"]:
             b=dict(record)
+            b["floors_known"]=bool(b.get("levels"))
             if not b.get("levels"): b["levels"]=1
             buildings.append(b)
         return {**osm,"buildings":buildings,"height_layer":str(data.get("estimated_height_layer",""))},str(data["release"])

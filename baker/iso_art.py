@@ -11,7 +11,7 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
         from .desktop_tinyworlds import make_frame
         frame=make_frame(route,osm,downloaded_region,buffer_m)
         return _write_map(plan,osm,duration,city,path,route,frame.project,frame.ground,frame.foreground,
-            "",events,locked_events,art_source="tinyworlds-downloaded-original",
+            building_release,events,locked_events,art_source="tinyworlds-downloaded-original",
             vertical_pixels_per_metre=frame.vertical_pixels_per_metre)
     if not buffer_m:
         from .westlake_art import open_frame, open_region_frame

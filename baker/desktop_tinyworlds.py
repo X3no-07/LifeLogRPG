@@ -44,9 +44,12 @@ def local_features(osm, xml=None):
         pts=f.get("nodes") or []
         if len(pts)<4 or pts[0]!=pts[-1] or f.get("part"):continue
         tags=f.get("tags") or {}
+        recorded_height = _positive(tags.get("height"))
+        recorded_floors = _positive(tags.get("building:levels"), 100)
         buildings.append({"nodes":pts,"kind":tags.get("building:use") or tags.get("building") or f.get("class"),
-           "height":_positive(tags.get("height")) or _positive(f.get("height_m")),
-           "floors":_positive(tags.get("building:levels"),100),"roof_shape":tags.get("roof:shape"),
+           "height":recorded_height or (None if recorded_floors else _positive(f.get("height_m"))),
+           "floors":recorded_floors or (_positive(f.get("levels"),100) if f.get("source") == "Overture" and f.get("floors_known") else None),
+           "roof_shape":tags.get("roof:shape"),
            "roof_height":_positive(tags.get("roof:height")),"facade_color":tags.get("building:colour"),
            "facade_material":tags.get("building:material"),"roof_color":tags.get("roof:colour")})
     trees=[]

@@ -346,6 +346,13 @@ func _build_form() -> void:
     body.add_child(cancel)
 
 var _region_options: Array[Dictionary] = []
+var _bundled_example_pins: Dictionary = {}
+
+func bundled_example_pins(city_name:String, diary_text:String) -> Array:
+    # Pins are shipped with the app, not supplied by downloaded/user manifests.
+    var pins:Array=_bundled_example_pins.get(city_name,[])
+    return pins.filter(func(p): return diary_text.contains(str(p["name"])))
+
 
 func _add_region_options(menu: OptionButton) -> void:
     var rt:=OS.get_executable_path().get_base_dir().path_join("runtime")
@@ -354,10 +361,10 @@ func _add_region_options(menu: OptionButton) -> void:
         rt=override_dir if not override_dir.is_empty() else ProjectSettings.globalize_path("res://")
     var data_dir:=rt.path_join("data")
     var used:=["上海","杭州","济宁"]
-    _read_region_options(menu,data_dir,used)
+    _read_region_options(menu,data_dir,used,true)
     _read_region_options(menu,"user://map-packs",used)
 
-func _read_region_options(menu:OptionButton,data_dir:String,used:Array) -> void:
+func _read_region_options(menu:OptionButton,data_dir:String,used:Array,bundled:bool=false) -> void:
     var file:=FileAccess.open(data_dir.path_join("regions.json"),FileAccess.READ)
     if file==null or file.get_length()>65536: return
     var data:Variant=JSON.parse_string(file.get_as_text())
@@ -371,6 +378,17 @@ func _read_region_options(menu:OptionButton,data_dir:String,used:Array) -> void:
         if not id is String or valid_id.search(id)==null: continue
         if not FileAccess.file_exists(data_dir.path_join("regions/"+id+".osm.gz")): continue
         used.append(key)
+        if bundled and entry.get("example_pins") is Array:
+            var safe:Array=[]
+            for point in entry["example_pins"].slice(0,8):
+                if not point is Dictionary: continue
+                var label:Variant=point.get("name")
+                var osm:Variant=point.get("osm")
+                var lon:Variant=point.get("lon")
+                var lat:Variant=point.get("lat")
+                if label is String and label.length() in range(2,37) and osm is String and osm.is_valid_int() and (lon is float or lon is int) and (lat is float or lat is int):
+                    safe.append({"name":label,"osm":osm,"kind":"pin","category":"user_pin","lon":lon,"lat":lat})
+            _bundled_example_pins[key]=safe
         _region_options.append(entry)
         menu.add_item(str(entry.get("title",key)).substr(0,40))
         if _region_options.size()>=100: break
@@ -1551,6 +1569,7 @@ func install_region_result(entry:Dictionary,cached:bool) -> void:
     _regions_popup.hide()
     while city.item_count>3:city.remove_item(city.item_count-1)
     _region_options.clear()
+    _bundled_example_pins.clear()
     _add_region_options(city)
     for i in range(3,city.item_count):
         if _city_value(i)==entry.get("city"):
