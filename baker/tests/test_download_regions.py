@@ -28,3 +28,50 @@ def test_invalid_request_and_provider_failure_not_installed(tmp_path):
         install(dict(area_name="失效地图",lon=108,lat=35,radius=1,region_cache=str(tmp_path)),
                 lambda _s:None,lambda _b:b"<html>unavailable</html>")
     assert not (tmp_path/"regions.json").exists()
+
+
+def test_primary_failure_switches_to_backup_once(monkeypatch):
+    import io
+    import urllib.error
+    from baker import download_regions as downloads
+
+    requests, stages = [], []
+    def opened(request, timeout):
+        requests.append(request.full_url)
+        if len(requests) == 1:
+            raise urllib.error.URLError("offline")
+        return io.BytesIO(SIMPLE)
+
+    monkeypatch.setattr(downloads.urllib.request, "urlopen", opened)
+    result = downloads.fetch_osm(downloads.bbox_at(102.702278, 25.050419, 1), stages.append)
+    assert result == SIMPLE
+    assert len(requests) == 2 and stages == ["download_backup"]
+    assert [url.split("?")[0] for url in requests] == list(downloads.APIS)
+    assert requests[0].split("?")[1] == requests[1].split("?")[1]
+
+
+def test_both_providers_fail_without_writing_cache(tmp_path, monkeypatch):
+    import urllib.error
+    from baker import download_regions as downloads
+
+    def opened(request, timeout):
+        raise urllib.error.HTTPError(request.full_url, 502, "busy", None, None)
+
+    monkeypatch.setattr(downloads.urllib.request, "urlopen", opened)
+    with pytest.raises(ValueError, match="两个地图源.*HTTP 502 / HTTP 502"):
+        install(dict(area_name="昆明翠湖", lon=102.702278, lat=25.050419,
+                     radius=1, region_cache=str(tmp_path)), lambda _s: None)
+    assert not (tmp_path / "regions.json").exists()
+
+
+def test_shipped_tinyworlds_opt_in_does_not_replace_existing_atlases(tmp_path):
+    import json
+    from baker.regional_map import tinyworlds_region
+
+    (tmp_path / "regions").mkdir()
+    (tmp_path / "regions" / "kunming-green-lake.osm.gz").write_bytes(gzip.compress(SIMPLE))
+    regions = [{"city": "昆明翠湖", "id":"kunming-green-lake", "renderer":"tinyworlds"},
+               {"city": "西安", "id":"xian-bell"}]
+    (tmp_path / "regions.json").write_text(json.dumps({"regions":regions}))
+    assert tinyworlds_region(tmp_path, "昆明翠湖")["map_path"].endswith("kunming-green-lake.osm.gz")
+    assert tinyworlds_region(tmp_path, "西安") is None

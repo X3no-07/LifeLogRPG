@@ -1,4 +1,23 @@
 extends Control
+# Life Log RPG - 启动器（Apple Design + 液态玻璃重做，基于新 main 5b56fa2）
+#
+# 设计来源：Apple WWDC《Designing Fluid Interfaces》
+#   - 按压反馈：pointer-down 瞬间缩到 0.97，松开弹簧回弹（TRANS_SPRING）
+#   - 可打断：每次动效先杀掉旧 tween，从当前画面值接着播，不锁输入
+#   - 半透明材质：表单卡片、输入框、按钮、地图预览全是液态玻璃
+#     （scripts/glass.gdshader：SCREEN_TEXTURE 模糊 + 边缘折射 + 顶部亮边），
+#     浮在手绘底纹之上，背后的点阵和楼块在玻璃边缘看得见折弯；
+#     hyalite 是网页的，Godot 里没有，这里用 canvas_item shader 做同样感觉
+#   - 字体：系统默认字体，层级靠字号 + 字距（大标题字距收紧 -2）
+#   - 入场：标题区和表单卡片弹簧弹入（阻尼默认临界）
+#
+# 只改 UI，不碰逻辑：信号、成员名、方法名、行为全保留，launcher.gd 不用改。
+# 覆盖的功能：0 Key 日记、城市/秒数、路线确认（改出行方式/搜索/插入/替换/
+# 上移/下移/删除）、地图选点（缩放/拖动/取名/保存为常用）、历史存档重播。
+# 竖屏坑（上一轮修过）：项目开了 viewport 拉伸（aspect=keep），逻辑视口永远是
+# 1280×782，所以竖排判断看物理窗口尺寸（get_window().size），不是逻辑宽度；
+# 竖排时整个地图预览面板都藏掉，不然表单底部会被截。
+
 const LEG_KEYS := ["walking","bicycling","driving","bus","subway","train","choose"]
 const LEG_LABELS := ["步行","骑车","开车","公交","地铁","火车","请选择"]
 var mode_picker: OptionButton
@@ -12,18 +31,45 @@ signal regional_download_requested(details: Dictionary)
 signal pin_map_requested(focus: Dictionary)
 signal pin_added(point: Dictionary, remember: bool)
 const OLD_INK := Color("#13232c")
-const NIGHT := Color("#101c23")
-const PANEL := Color("#172a33")
-const FIELD := Color("#14242d")
-const EDGE := Color("#36515b")
-const WHITE := Color("#f2eee2")
-const MUTED := Color("#adc0c1")
+const SKY := Color("#64B5FF")
+const BLUE := Color("#0A84FF")
+const ERROR := Color("#ffad9e")
+
+# 背景模式开关：dusk（默认黄昏）| night（深蓝夜底）| light（浅色）| realmap（真地图）| minimal（深色极简）| sunny（晴）| rainy（雨）| cloudy（阴）| snowy（雪）
+# 出备选图时用环境变量 LIFELOG_BACKDROP 覆盖；不设就用下面这个默认值。
+const BACKDROP_MODE := "dusk"
+var _classic_style := true
 const OLD_MINT := Color("#97debd")
 const GOLD := Color("#f4d17d")
-const ERROR := Color("#ffad9e")
+var _backdrop_mode := BACKDROP_MODE
+var _realmap_tex: Texture2D = null
+
+# 调色板（按背景模式切换，_apply_palette() 在 _ready() 开头设好）：
+# 深色是默认值；浅色模式用浅底 + 深字。
+var NIGHT := Color("#101c23")
+var PANEL := Color("#172a33")
+var FIELD := Color("#14242d")
+var EDGE := Color("#36515b")
+var WHITE := Color("#f2eee2")
+var MUTED := Color("#adc0c1")
 const SHANGHAI := "下午先去豫园逛了逛，接着走到外滩看黄浦江，最后沿南京东路步行街走到了人民广场。"
 const JINING := "从济宁测试点步行到济宁太白路万达广场。"
 const HANGZHOU := "下午先去雷峰塔，沿西湖边走到柳浪闻莺歇了一会儿，最后逛了钱王祠。"
+
+# --- 玻璃（与播放器 scripts/ui.gd 同一套） ---
+const GLASS_SHADER := preload("res://scripts/glass.gdshader")
+var GLASS_TINT := Color(0.07, 0.11, 0.15, 0.42)
+var GLASS_TINT_STRONG := Color(0.06, 0.10, 0.13, 0.55)
+var FIELD_FILL := Color(0.07, 0.11, 0.14, 0.55)
+var FIELD_EDGE := Color(1, 1, 1, 0.22)
+const FIELD_EDGE_FOCUS := Color("#0A84FF")
+var TEXT_MAIN := Color("#f2eee2")
+var TEXT_MUTED := Color("#c0cdd1")
+var BTN_FILL := Color(1, 1, 1, 0.10)
+var BTN_FILL_HOVER := Color(1, 1, 1, 0.18)
+var BTN_FILL_PRESSED := Color(1, 1, 1, 0.30)
+var BTN_EDGE := Color(1, 1, 1, 0.28)
+
 var diary: TextEdit
 var city: OptionButton
 var status: Label
@@ -74,19 +120,64 @@ var pin_confirm: Button
 var pin_help: Label
 var pin_open: Button
 var pin_point: Dictionary = {}
+var _backdrop: Control
+var _preview_panel: PanelContainer
+var _glass_rects: Array[ColorRect] = []
+var _press_tweens: Dictionary = {}
+var _last_window_size := Vector2i.ZERO
+
+# 按背景模式设调色板；在 _ready() 最开头跑，建 UI 之前颜色就定好了。
+func _apply_palette() -> void:
+    var env_mode := OS.get_environment("LIFELOG_BACKDROP")
+    if env_mode in ["dusk", "night", "light", "realmap", "minimal", "sunny", "rainy", "cloudy", "snowy"]:
+        _classic_style = false
+        _backdrop_mode = env_mode
+    # 亮底模式都走浅色调色板（深字 + 白玻璃），字在亮天上才看得清；雨是暗底，不用换。
+    if _backdrop_mode in ["light", "sunny", "cloudy", "snowy"]:
+        NIGHT = Color("#F2F2F7")
+        PANEL = Color("#FFFFFF")
+        FIELD = Color("#E9E9EE")
+        EDGE = Color(0, 0, 0, 0.15)
+        WHITE = Color("#1C1C1E")
+        MUTED = Color("#6C6C70")
+        TEXT_MAIN = Color("#1C1C1E")
+        TEXT_MUTED = Color("#6C6C70")
+        GLASS_TINT = Color(1, 1, 1, 0.45)
+        GLASS_TINT_STRONG = Color(1, 1, 1, 0.60)
+        FIELD_FILL = Color(1, 1, 1, 0.55)
+        FIELD_EDGE = Color(0, 0, 0, 0.18)
+        BTN_FILL = Color(0, 0, 0, 0.07)
+        BTN_FILL_HOVER = Color(0, 0, 0, 0.12)
+        BTN_FILL_PRESSED = Color(0, 0, 0, 0.20)
+        BTN_EDGE = Color(0, 0, 0, 0.22)
+    if _backdrop_mode == "realmap":
+        var texture_path := "res://assets/backdrop_map_blur.png"
+        if ResourceLoader.exists(texture_path, "Texture2D"):
+            _realmap_tex = load(texture_path) as Texture2D
+        if _realmap_tex == null:
+            _backdrop_mode = BACKDROP_MODE
+
 
 func _ready() -> void:
+    _apply_palette()
     set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     var app_theme := Theme.new()
     app_theme.default_font_size = 16
     app_theme.set_color("font_color", "Label", WHITE)
     theme = app_theme
+    get_viewport().size_changed.connect(_refresh_glass_screen_size)
+    # 注意：项目是 viewport 拉伸，逻辑视口永远是 1280×782，改窗口大小时
+    # viewport 的 size_changed 不触发；竖排判断要看物理窗口，所以这里
+    # 连窗口的 size_changed（上一轮竖屏布局不触发就是这个坑）。
+    get_window().size_changed.connect(_resize_layout)
 
-    var background := ColorRect.new()
-    background.color = NIGHT
-    background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-    add_child(background)
-    background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    # 底纹：深色夜底 + 点阵 + 淡楼块，给玻璃留折射的东西。
+    _backdrop = Control.new()
+    _backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    _backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    _backdrop.draw.connect(_draw_backdrop)
+    _backdrop.resized.connect(_backdrop.queue_redraw)
+    add_child(_backdrop)
 
     var scroll := ScrollContainer.new()
     scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -118,6 +209,18 @@ func _ready() -> void:
     _build_pin_view()
     _build_history()
     set_busy(false)
+    _last_window_size = get_window().size
+    call_deferred("_play_entrance")
+
+
+func _process(_delta: float) -> void:
+    # 窗口尺寸兜底：有些环境（无窗口管理器的 Xvfb、个别平台）改窗口大小
+    # 不触发 size_changed 信号，那就每帧比一次尺寸，变了就重排。
+    # 只是比一个 Vector2，开销忽略不计。
+    var ws := get_window().size
+    if ws != _last_window_size:
+        _last_window_size = ws
+        _resize_layout()
 
 
 func _build_intro() -> void:
@@ -125,26 +228,40 @@ func _build_intro() -> void:
     _intro.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     _intro.add_theme_constant_override("separation", 14)
     _layout.add_child(_intro)
-    _intro.add_child(_label("Life Log RPG", 46, WHITE))
+    var title := _label("Life Log RPG", 46, WHITE)
+    title.add_theme_constant_override("font_spacing", -2)
+    _intro.add_child(title)
     var subtitle := _label("把真实路线和生活日记变成像素回放。", 17, MUTED)
     subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     _intro.add_child(subtitle)
 
+    # 地图预览：玻璃面板 + 透明底手绘路线（玻璃在后，路线在前）。
+    _preview_panel = _glass_panel(14.0, GLASS_TINT)
+    _preview_panel.custom_minimum_size = Vector2(0, 206)
+    _intro.add_child(_preview_panel)
     _illustration = Control.new()
-    _illustration.custom_minimum_size.y = 206
     _illustration.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    _illustration.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     _illustration.draw.connect(_draw_route_preview)
     _illustration.resized.connect(_illustration.queue_redraw)
-    _intro.add_child(_illustration)
+    _preview_panel.add_child(_illustration)
 
 func _build_form() -> void:
-    _form = PanelContainer.new()
-    _form.add_theme_stylebox_override("panel", _surface(PANEL, EDGE, 11, Vector2(28, 25)))
+    _form = _glass_panel(18.0, GLASS_TINT_STRONG)
     _form.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     _layout.add_child(_form)
 
+    # 玻璃面板用空 stylebox（无内边距），这里补回原来 28/25 的内容边距，
+    # 不然标题和输入框会贴着玻璃边。
+    var form_margins := MarginContainer.new()
+    form_margins.add_theme_constant_override("margin_left", 28)
+    form_margins.add_theme_constant_override("margin_right", 28)
+    form_margins.add_theme_constant_override("margin_top", 25)
+    form_margins.add_theme_constant_override("margin_bottom", 25)
+    _form.add_child(form_margins)
+
     _form_views=VBoxContainer.new()
-    _form.add_child(_form_views)
+    form_margins.add_child(_form_views)
     var body := VBoxContainer.new()
     form_stage=body
     body.add_theme_constant_override("separation", 14)
@@ -152,7 +269,9 @@ func _build_form() -> void:
     _build_region_downloader()
     var top_row:=HBoxContainer.new()
     body.add_child(top_row)
-    top_row.add_child(_label("生成回放",30,WHITE))
+    var form_title := _label("生成回放",30,WHITE)
+    form_title.add_theme_constant_override("font_spacing", -1)
+    top_row.add_child(form_title)
     top_row.add_child(_spacer())
     history_button=_button("历史存档")
     history_button.pressed.connect(func(): history_requested.emit())
@@ -180,7 +299,10 @@ func _build_form() -> void:
     _add_region_options(city)
     city.custom_minimum_size=Vector2(161,38)
     for state in ["normal","hover","pressed","disabled"]:
-        city.add_theme_stylebox_override(state,_surface(FIELD,EDGE,6,Vector2(10,5)))
+        city.add_theme_stylebox_override(state,_field_style(FIELD_EDGE))
+    city.add_theme_color_override("font_color", WHITE)
+    city.add_theme_color_override("font_hover_color", WHITE)
+    city.add_theme_color_override("font_disabled_color", Color("#819295"))
     city.item_selected.connect(_switch_city)
     actions.add_child(city)
     actions.add_child(_label("回放秒数",15,WHITE))
@@ -212,7 +334,8 @@ func _build_form() -> void:
     spin.show_percentage=false
     spin.indeterminate=true
     spin.add_theme_stylebox_override("background",_surface(FIELD,FIELD,2,Vector2.ZERO))
-    spin.add_theme_stylebox_override("fill",_surface(OLD_MINT,OLD_MINT,2,Vector2.ZERO))
+    var progress_color := OLD_MINT if _classic_style else BLUE
+    spin.add_theme_stylebox_override("fill",_surface(progress_color,progress_color,2,Vector2.ZERO))
     body.add_child(spin)
     status=_label("",15,MUTED)
     status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
@@ -322,14 +445,24 @@ func _unhandled_key_input(event:InputEvent) -> void:
                 _submit()
             get_viewport().set_input_as_handled()
 
+func _is_stacked() -> bool:
+    # 物理窗口尺寸，不是逻辑宽度（见文件头竖屏坑）。
+    var ws: Vector2 = get_window().size
+    return ws.y > ws.x or ws.x < 855
+
 func _resize_layout() -> void:
-    var stacked := size.x < 855
+    var stacked := _is_stacked()
     _layout.vertical = stacked
     _layout.custom_minimum_size.x = maxf(0, minf(size.x - 60, 1080))
     _layout.add_theme_constant_override("separation", 23 if stacked else 42)
     _intro.custom_minimum_size.x = 0 if stacked else 326
-    _illustration.visible = not stacked
+    # 竖排时整个预览面板都藏掉，只藏里面的画布还会留一个空玻璃框占地方。
+    _preview_panel.visible = not stacked
     if is_instance_valid(review_columns): review_columns.vertical=stacked
+    if is_instance_valid(_intro) and _intro.size.x > 0:
+        _intro.pivot_offset = _intro.size * 0.5
+    if is_instance_valid(_form) and _form.size.x > 0:
+        _form.pivot_offset = _form.size * 0.5
 
 
 func _label(value: String, font_size: int, color: Color) -> Label:
@@ -353,10 +486,33 @@ func _surface(fill: Color, border: Color, radius: int, padding: Vector2) -> Styl
     return result
 
 
+# 玻璃按钮：半透明药丸 + 亮边；主按钮是半透明蓝（玻璃蓝，不是不透明色块）。
 func _button(value: String, primary: bool = false) -> Button:
     var node := Button.new()
     node.text = value
     node.custom_minimum_size.y = 39
+    if _classic_style:
+        _apply_classic_button(node, primary)
+        _wire_press_feedback(node)
+        return node
+    var normal := Color(0.04, 0.52, 1.00, 0.92) if primary else BTN_FILL
+    var foreground := WHITE if primary else TEXT_MAIN
+    var edge := Color(1, 1, 1, 0.55) if primary else BTN_EDGE
+    var padding := Vector2(14, 6)
+    node.add_theme_stylebox_override("normal", _pill_style(normal, edge))
+    node.add_theme_stylebox_override("hover", _pill_style(normal.lightened(0.10), Color(1, 1, 1, 0.45), 6, padding))
+    node.add_theme_stylebox_override("pressed", _pill_style(BTN_FILL_PRESSED if not primary else Color(0.04, 0.52, 1.00, 0.75), Color(1, 1, 1, 0.55), 6, padding))
+    node.add_theme_stylebox_override("disabled", _pill_style(Color(1, 1, 1, 0.05), Color(1, 1, 1, 0.12), 6, padding))
+    node.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+    for state in ["font_color", "font_hover_color", "font_focus_color"]:
+        node.add_theme_color_override(state, foreground)
+    node.add_theme_color_override("font_pressed_color", WHITE if primary else TEXT_MAIN)
+    node.add_theme_color_override("font_disabled_color", Color("#819295"))
+    _wire_press_feedback(node)
+    return node
+
+
+func _apply_classic_button(node: Button, primary: bool) -> void:
     var normal := GOLD if primary else Color("#203741")
     var foreground := OLD_INK if primary else WHITE
     var padding := Vector2(14, 6)
@@ -368,7 +524,34 @@ func _button(value: String, primary: bool = false) -> Button:
         node.add_theme_color_override(state, foreground)
     node.add_theme_color_override("font_pressed_color", OLD_INK)
     node.add_theme_color_override("font_disabled_color", Color("#819295"))
-    return node
+
+
+func _pill_style(fill: Color, edge: Color, radius: int = 16, padding: Vector2 = Vector2(14, 6)) -> StyleBoxFlat:
+    var style := StyleBoxFlat.new()
+    style.bg_color = fill
+    style.border_color = edge
+    style.set_border_width_all(1)
+    style.set_corner_radius_all(radius)
+    style.content_margin_left = padding.x
+    style.content_margin_right = padding.x
+    style.content_margin_top = padding.y
+    style.content_margin_bottom = padding.y
+    return style
+
+
+# 玻璃输入框：半透明底 + 亮边；聚焦时亮边变蓝。
+func _field_style(edge: Color) -> StyleBoxFlat:
+    if _classic_style: return _surface(FIELD, EDGE if edge == FIELD_EDGE else OLD_MINT, 6, Vector2(10, 6))
+    var style := StyleBoxFlat.new()
+    style.bg_color = FIELD_FILL
+    style.border_color = edge
+    style.set_border_width_all(1)
+    style.set_corner_radius_all(10)
+    style.content_margin_left = 10
+    style.content_margin_right = 10
+    style.content_margin_top = 6
+    style.content_margin_bottom = 6
+    return style
 
 
 func _text_area(placeholder: String) -> TextEdit:
@@ -376,23 +559,313 @@ func _text_area(placeholder: String) -> TextEdit:
     node.placeholder_text = placeholder
     node.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
     node.custom_minimum_size.y = 99
-    node.add_theme_stylebox_override("normal", _surface(FIELD, EDGE, 6, Vector2(11, 9)))
-    node.add_theme_stylebox_override("read_only", _surface(FIELD, EDGE, 6, Vector2(11, 9)))
+    node.add_theme_stylebox_override("normal", _field_style(FIELD_EDGE))
+    node.add_theme_stylebox_override("read_only", _field_style(FIELD_EDGE))
+    node.add_theme_stylebox_override("focus", _field_style(FIELD_EDGE_FOCUS))
     node.add_theme_color_override("font_color", WHITE)
     node.add_theme_color_override("font_placeholder_color", MUTED)
     return node
 
 
 func _style_line_edit(node: LineEdit) -> void:
-    node.add_theme_stylebox_override("normal", _surface(FIELD, EDGE, 6, Vector2(10, 6)))
-    node.add_theme_stylebox_override("read_only", _surface(FIELD, EDGE, 6, Vector2(10, 6)))
+    node.add_theme_stylebox_override("normal", _field_style(FIELD_EDGE))
+    node.add_theme_stylebox_override("read_only", _field_style(FIELD_EDGE))
+    node.add_theme_stylebox_override("focus", _field_style(FIELD_EDGE_FOCUS))
     node.add_theme_color_override("font_color", WHITE)
 
 
+# 底纹：按背景模式画（见 _draw_backdrop_night / _light / _dusk / _realmap / _minimal）。
+func _draw_backdrop() -> void:
+    var size_rect := Rect2(Vector2.ZERO, _backdrop.size)
+    if _classic_style:
+        _backdrop.draw_rect(size_rect, NIGHT)
+        return
+    match _backdrop_mode:
+        "light":
+            _draw_backdrop_light(size_rect)
+        "dusk":
+            _draw_backdrop_dusk(size_rect)
+        "sunny":
+            _draw_backdrop_sunny(size_rect)
+        "rainy":
+            _draw_backdrop_rainy(size_rect)
+        "cloudy":
+            _draw_backdrop_cloudy(size_rect)
+        "snowy":
+            _draw_backdrop_snowy(size_rect)
+        "realmap":
+            _draw_backdrop_realmap(size_rect)
+        "minimal":
+            _draw_backdrop_minimal(size_rect)
+        _:
+            _draw_backdrop_night(size_rect)
+
+
+# 深蓝夜底（默认）：夜底 + 点阵 + 淡楼块，给玻璃留折射的东西。
+# 注意：背景里不画蓝路线——蓝线穿过表单玻璃时，折射会把它弯成一道
+# 假边界（上一轮实测）。蓝线只留在左边的地图预览里。
+func _draw_backdrop_night(size_rect: Rect2) -> void:
+    _backdrop.draw_rect(size_rect, NIGHT)
+    # 两处微光：右上淡蓝、左下淡青蓝。
+    _backdrop.draw_circle(Vector2(size_rect.size.x * 0.88, size_rect.size.y * 0.12), 190, Color(0.04, 0.52, 1.00, 0.045))
+    _backdrop.draw_circle(Vector2(size_rect.size.x * 0.08, size_rect.size.y * 0.92), 220, Color(0.39, 0.71, 1.00, 0.05))
+    # 点阵。
+    var step := 26.0
+    var y := 13.0
+    while y < size_rect.size.y:
+        var x := 13.0
+        while x < size_rect.size.x:
+            _backdrop.draw_circle(Vector2(x, y), 1.0, Color("#1d333d"))
+            x += step
+        y += step
+    # 淡楼块（按屏占比摆，缩放自适应）。
+    var w := size_rect.size.x
+    var h := size_rect.size.y
+    for roof in [
+        Rect2(w * 0.06, h * 0.62, w * 0.10, h * 0.14),
+        Rect2(w * 0.20, h * 0.74, w * 0.08, h * 0.11),
+        Rect2(w * 0.84, h * 0.55, w * 0.09, h * 0.13),
+        Rect2(w * 0.68, h * 0.80, w * 0.11, h * 0.09),
+    ]:
+        _backdrop.draw_rect(Rect2(roof.position + Vector2(0, 5), roof.size), Color(0.20, 0.28, 0.29, 0.5))
+        _backdrop.draw_rect(roof, Color(0.31, 0.44, 0.46, 0.5))
+
+
+# 浅色：浅灰白底 + 极淡点阵，玻璃变浅色磨砂。
+func _draw_backdrop_light(size_rect: Rect2) -> void:
+    _backdrop.draw_rect(size_rect, NIGHT)
+    var step := 26.0
+    var y := 13.0
+    while y < size_rect.size.y:
+        var x := 13.0
+        while x < size_rect.size.x:
+            _backdrop.draw_circle(Vector2(x, y), 1.0, Color(0, 0, 0, 0.05))
+            x += step
+        y += step
+
+
+# 黄昏：紫橙渐变 + 夕阳微光 + 楼剪影。
+func _draw_backdrop_dusk(size_rect: Rect2) -> void:
+    var top := Color("#2B1B4D")
+    var mid := Color("#8A4A7A")
+    var low := Color("#E87A4A")
+    var horizon := Color("#F4B860")
+    var bands := 48
+    for i in bands:
+        var t := float(i) / float(bands - 1)
+        var c: Color
+        if t < 0.5:
+            c = top.lerp(mid, t / 0.5)
+        elif t < 0.8:
+            c = mid.lerp(low, (t - 0.5) / 0.3)
+        else:
+            c = low.lerp(horizon, (t - 0.8) / 0.2)
+        _backdrop.draw_rect(Rect2(0, size_rect.size.y * t, size_rect.size.x, size_rect.size.y / bands + 1.0), c)
+    var sun := Vector2(size_rect.size.x * 0.72, size_rect.size.y * 0.60)
+    _backdrop.draw_circle(sun, 150, Color(1.0, 0.72, 0.35, 0.18))
+    _backdrop.draw_circle(sun, 70, Color(1.0, 0.80, 0.45, 0.25))
+    var w := size_rect.size.x
+    var h := size_rect.size.y
+    for roof in [
+        Rect2(w * 0.06, h * 0.70, w * 0.10, h * 0.30),
+        Rect2(w * 0.20, h * 0.78, w * 0.08, h * 0.22),
+        Rect2(w * 0.84, h * 0.66, w * 0.09, h * 0.34),
+        Rect2(w * 0.68, h * 0.82, w * 0.11, h * 0.18),
+    ]:
+        _backdrop.draw_rect(roof, Color(0.10, 0.07, 0.16, 0.85))
+
+
+# 真地图：整页铺一张模糊过的真实地图，玻璃浮在地图上；再压一层暗色保证字能看清。
+func _draw_backdrop_realmap(size_rect: Rect2) -> void:
+    if _realmap_tex != null:
+        _backdrop.draw_texture_rect(_realmap_tex, size_rect, false)
+    else:
+        _backdrop.draw_rect(size_rect, NIGHT)
+    _backdrop.draw_rect(size_rect, Color(0.04, 0.07, 0.09, 0.45))
+
+
+# 深色极简：还是深色，只留很淡的网格，干净一点。
+func _draw_backdrop_minimal(size_rect: Rect2) -> void:
+    _backdrop.draw_rect(size_rect, NIGHT)
+    var step := 52.0
+    var x := 0.0
+    while x < size_rect.size.x:
+        _backdrop.draw_line(Vector2(x, 0), Vector2(x, size_rect.size.y), Color(1, 1, 1, 0.03))
+        x += step
+    var y := 0.0
+    while y < size_rect.size.y:
+        _backdrop.draw_line(Vector2(0, y), Vector2(size_rect.size.x, y), Color(1, 1, 1, 0.03))
+        y += step
+
+
+# 晴：明亮蓝天 + 阳光微光 + 几朵淡云；亮底，走浅色调色板。
+func _draw_backdrop_sunny(size_rect: Rect2) -> void:
+    var top := Color("#3E8FD0")
+    var mid := Color("#7FB8E4")
+    var low := Color("#BFE0F2")
+    var horizon := Color("#EAF6FC")
+    var bands := 48
+    for i in bands:
+        var t := float(i) / float(bands - 1)
+        var c: Color
+        if t < 0.5:
+            c = top.lerp(mid, t / 0.5)
+        elif t < 0.8:
+            c = mid.lerp(low, (t - 0.5) / 0.3)
+        else:
+            c = low.lerp(horizon, (t - 0.8) / 0.2)
+        _backdrop.draw_rect(Rect2(0, size_rect.size.y * t, size_rect.size.x, size_rect.size.y / bands + 1.0), c)
+    # 阳光：右上微光。
+    var sun := Vector2(size_rect.size.x * 0.82, size_rect.size.y * 0.14)
+    _backdrop.draw_circle(sun, 170, Color(1.0, 0.98, 0.85, 0.35))
+    _backdrop.draw_circle(sun, 80, Color(1.0, 0.99, 0.92, 0.5))
+    _backdrop.draw_circle(sun, 34, Color(1.0, 1.0, 0.98, 0.8))
+    # 几朵淡云。
+    var w := size_rect.size.x
+    var h := size_rect.size.y
+    var cloud_pos := [
+        Vector2(w * 0.18, h * 0.20),
+        Vector2(w * 0.24, h * 0.23),
+        Vector2(w * 0.55, h * 0.12),
+        Vector2(w * 0.60, h * 0.15),
+        Vector2(w * 0.38, h * 0.42),
+    ]
+    var cloud_r := [46.0, 34.0, 40.0, 28.0, 36.0]
+    for i in cloud_pos.size():
+        _backdrop.draw_circle(cloud_pos[i], cloud_r[i], Color(1, 1, 1, 0.55))
+    # 淡楼块。
+    for roof in [
+        Rect2(w * 0.06, h * 0.70, w * 0.10, h * 0.30),
+        Rect2(w * 0.20, h * 0.78, w * 0.08, h * 0.22),
+        Rect2(w * 0.84, h * 0.66, w * 0.09, h * 0.34),
+        Rect2(w * 0.68, h * 0.82, w * 0.11, h * 0.18),
+    ]:
+        _backdrop.draw_rect(roof, Color(0.45, 0.58, 0.68, 0.35))
+
+
+# 雨：灰蓝调 + 顶部乌云 + 斜雨丝；暗底，不换调色板。
+func _draw_backdrop_rainy(size_rect: Rect2) -> void:
+    var top := Color("#2E3D47")
+    var mid := Color("#46565F")
+    var low := Color("#5A6B74")
+    var bands := 48
+    for i in bands:
+        var t := float(i) / float(bands - 1)
+        var c: Color
+        if t < 0.5:
+            c = top.lerp(mid, t / 0.5)
+        else:
+            c = mid.lerp(low, (t - 0.5) / 0.5)
+        _backdrop.draw_rect(Rect2(0, size_rect.size.y * t, size_rect.size.x, size_rect.size.y / bands + 1.0), c)
+    # 顶部乌云。
+    var w := size_rect.size.x
+    var h := size_rect.size.y
+    var cloud_pos := [
+        Vector2(w * 0.12, h * 0.07),
+        Vector2(w * 0.20, h * 0.10),
+        Vector2(w * 0.48, h * 0.05),
+        Vector2(w * 0.56, h * 0.09),
+        Vector2(w * 0.82, h * 0.06),
+        Vector2(w * 0.90, h * 0.10),
+    ]
+    var cloud_r := [70.0, 56.0, 80.0, 62.0, 74.0, 58.0]
+    for i in cloud_pos.size():
+        _backdrop.draw_circle(cloud_pos[i], cloud_r[i], Color(0.16, 0.21, 0.26, 0.55))
+    # 斜雨丝（固定种子，位置稳定）。
+    var rng := RandomNumberGenerator.new()
+    rng.seed = 1103
+    for i in 90:
+        var x := rng.randf_range(0.0, size_rect.size.x)
+        var yy := rng.randf_range(0.0, size_rect.size.y)
+        _backdrop.draw_line(Vector2(x, yy), Vector2(x - 6.0, yy + 20.0), Color(0.85, 0.92, 1.0, 0.20), 1.5)
+    # 淡楼块（暗剪影）。
+    for roof in [
+        Rect2(w * 0.06, h * 0.70, w * 0.10, h * 0.30),
+        Rect2(w * 0.20, h * 0.78, w * 0.08, h * 0.22),
+        Rect2(w * 0.84, h * 0.66, w * 0.09, h * 0.34),
+        Rect2(w * 0.68, h * 0.82, w * 0.11, h * 0.18),
+    ]:
+        _backdrop.draw_rect(roof, Color(0.10, 0.14, 0.17, 0.7))
+
+
+# 阴：柔和灰白 + 大团淡云，没那么亮；亮底，走浅色调色板。
+func _draw_backdrop_cloudy(size_rect: Rect2) -> void:
+    var top := Color("#AEB8BE")
+    var mid := Color("#C3CBD0")
+    var low := Color("#DDE3E6")
+    var bands := 48
+    for i in bands:
+        var t := float(i) / float(bands - 1)
+        var c: Color
+        if t < 0.5:
+            c = top.lerp(mid, t / 0.5)
+        else:
+            c = mid.lerp(low, (t - 0.5) / 0.5)
+        _backdrop.draw_rect(Rect2(0, size_rect.size.y * t, size_rect.size.x, size_rect.size.y / bands + 1.0), c)
+    # 大团淡云：白 + 浅灰两层。
+    var w := size_rect.size.x
+    var h := size_rect.size.y
+    var cloud_pos := [
+        Vector2(w * 0.15, h * 0.16),
+        Vector2(w * 0.42, h * 0.10),
+        Vector2(w * 0.72, h * 0.18),
+        Vector2(w * 0.30, h * 0.40),
+        Vector2(w * 0.62, h * 0.44),
+    ]
+    var cloud_r := [72.0, 88.0, 78.0, 60.0, 66.0]
+    for i in cloud_pos.size():
+        _backdrop.draw_circle(cloud_pos[i], cloud_r[i], Color(1, 1, 1, 0.5))
+        _backdrop.draw_circle(cloud_pos[i] + Vector2(12, 8), cloud_r[i] * 0.7, Color(0.72, 0.77, 0.80, 0.35))
+    # 淡楼块。
+    for roof in [
+        Rect2(w * 0.06, h * 0.70, w * 0.10, h * 0.30),
+        Rect2(w * 0.20, h * 0.78, w * 0.08, h * 0.22),
+        Rect2(w * 0.84, h * 0.66, w * 0.09, h * 0.34),
+        Rect2(w * 0.68, h * 0.82, w * 0.11, h * 0.18),
+    ]:
+        _backdrop.draw_rect(roof, Color(0.55, 0.62, 0.66, 0.35))
+
+
+# 雪：冷白调 + 飘雪点；亮底，走浅色调色板。
+func _draw_backdrop_snowy(size_rect: Rect2) -> void:
+    var top := Color("#DCE8F0")
+    var mid := Color("#EAF1F6")
+    var low := Color("#F7FAFC")
+    var bands := 48
+    for i in bands:
+        var t := float(i) / float(bands - 1)
+        var c: Color
+        if t < 0.5:
+            c = top.lerp(mid, t / 0.5)
+        else:
+            c = mid.lerp(low, (t - 0.5) / 0.5)
+        _backdrop.draw_rect(Rect2(0, size_rect.size.y * t, size_rect.size.x, size_rect.size.y / bands + 1.0), c)
+    # 飘雪点（固定种子，位置稳定）。
+    var rng := RandomNumberGenerator.new()
+    rng.seed = 2204
+    for i in 130:
+        var p := Vector2(rng.randf_range(0.0, size_rect.size.x), rng.randf_range(0.0, size_rect.size.y))
+        var r := rng.randf_range(1.5, 3.5)
+        _backdrop.draw_circle(p, r, Color(1, 1, 1, rng.randf_range(0.5, 0.9)))
+    # 淡楼块（冷灰）。
+    var w := size_rect.size.x
+    var h := size_rect.size.y
+    for roof in [
+        Rect2(w * 0.06, h * 0.70, w * 0.10, h * 0.30),
+        Rect2(w * 0.20, h * 0.78, w * 0.08, h * 0.22),
+        Rect2(w * 0.84, h * 0.66, w * 0.09, h * 0.34),
+        Rect2(w * 0.68, h * 0.82, w * 0.11, h * 0.18),
+    ]:
+        _backdrop.draw_rect(roof, Color(0.62, 0.70, 0.76, 0.35))
+
+
+# 地图预览：透明底手绘（玻璃面板在后供底色），点阵 + 街道 + 楼块 + 蓝线。
+# 注意：这里不画底色和边框——底色由玻璃面板提供，画了就把玻璃盖住了。
 func _draw_route_preview() -> void:
     var size_rect := Rect2(Vector2.ZERO, _illustration.size)
-    _illustration.draw_rect(size_rect, Color("#1a3039"))
-    _illustration.draw_rect(size_rect.grow(-1), EDGE, false, 1)
+    if _classic_style:
+        _illustration.draw_rect(size_rect, Color("#1a3039"))
+        _illustration.draw_rect(size_rect.grow(-1), EDGE, false, 1)
     var scale_factor := minf(_illustration.size.x / 326.0, _illustration.size.y / 206.0)
     var shift := (_illustration.size - Vector2(326, 206) * scale_factor) * 0.5
     _illustration.draw_set_transform(shift, 0, Vector2.ONE * scale_factor)
@@ -414,17 +887,18 @@ func _draw_route_preview() -> void:
         _illustration.draw_rect(roof, Color("#506f74"))
         _illustration.draw_line(roof.position + Vector2(7, 7), roof.position + Vector2(roof.size.x - 7, 7),
             Color("#7d9690"), 2)
-    _illustration.draw_polyline(street, GOLD, 3)
-    _illustration.draw_circle(street[0], 5, OLD_MINT)
-    _illustration.draw_circle(street[-1], 6, GOLD)
+    _illustration.draw_polyline(street, GOLD if _classic_style else BLUE, 3)
+    _illustration.draw_circle(street[0], 5, OLD_MINT if _classic_style else SKY)
+    _illustration.draw_circle(street[-1], 6, GOLD if _classic_style else BLUE)
     _illustration.draw_circle(street[-1], 2, OLD_INK)
     _illustration.draw_set_transform(Vector2.ZERO)
+
 func _list(minimum_height:float) -> ItemList:
     var l:=ItemList.new()
     l.custom_minimum_size.y=minimum_height
-    l.add_theme_stylebox_override("panel",_surface(FIELD,EDGE,6,Vector2(8,6)))
-    l.add_theme_stylebox_override("selected",_surface(Color("#31534d"),EDGE,4,Vector2(4,2)))
-    l.add_theme_stylebox_override("selected_focus",_surface(Color("#31534d"),OLD_MINT,4,Vector2(4,2)))
+    l.add_theme_stylebox_override("panel",_field_style(FIELD_EDGE))
+    l.add_theme_stylebox_override("selected",_surface(Color(0.04, 0.52, 1.00, 0.35),EDGE,4,Vector2(4,2)))
+    l.add_theme_stylebox_override("selected_focus",_surface(Color(0.04, 0.52, 1.00, 0.35),BLUE,4,Vector2(4,2)))
     l.add_theme_stylebox_override("focus",_surface(Color.TRANSPARENT,EDGE,6,Vector2.ZERO))
     l.add_theme_color_override("font_color",WHITE)
     l.add_theme_color_override("font_selected_color",WHITE)
@@ -437,6 +911,106 @@ func _spacer() -> Control:
     c.size_flags_horizontal=Control.SIZE_EXPAND_FILL
     return c
 
+# =====================================================================
+#  玻璃件（与播放器 scripts/ui.gd 同一套）
+# =====================================================================
+
+# 玻璃面板：PanelContainer（空 stylebox）+ 满幅 ColorRect（玻璃 shader）+ 内容。
+# ColorRect 永远在内容下面、mouse_filter 关掉，不挡点击。
+func _glass_panel(radius: float, tint: Color) -> PanelContainer:
+    var panel := PanelContainer.new()
+    if _classic_style:
+        panel.add_theme_stylebox_override("panel", _surface(PANEL, EDGE, 11, Vector2.ZERO))
+        return panel
+    panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+    var glass := ColorRect.new()
+    glass.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    var mat := ShaderMaterial.new()
+    mat.shader = GLASS_SHADER
+    mat.set_shader_parameter("tint", tint)
+    mat.set_shader_parameter("corner_radius", radius)
+    mat.set_shader_parameter("screen_size", get_viewport().get_visible_rect().size)
+    glass.material = mat
+    panel.add_child(glass)
+    # 注意：玻璃是容器（PanelContainer）的孩子，尺寸由容器定——不要再设
+    # PRESET_FULL_RECT 锚点，那会和容器布局打架，玻璃会错位（上一轮实测会向右偏）。
+    glass.resized.connect(_sync_glass_rect.bind(glass))
+    _glass_rects.append(glass)
+    _sync_glass_rect(glass)
+    return panel
+
+
+func _sync_glass_rect(glass: ColorRect) -> void:
+    if is_instance_valid(glass) and is_instance_valid(glass.material):
+        glass.material.set_shader_parameter("panel_size", glass.size)
+
+
+func _refresh_glass_screen_size() -> void:
+    var size := get_viewport().get_visible_rect().size
+    for glass in _glass_rects:
+        if is_instance_valid(glass) and is_instance_valid(glass.material):
+            glass.material.set_shader_parameter("screen_size", size)
+
+
+# 按压反馈（Apple：pointer-down 瞬间缩到 0.97，松开弹簧回弹；可打断——
+# 先杀旧 tween，从当前 scale 接着播，不跳变）。
+func _wire_press_feedback(button: Button) -> void:
+    if "--reduce-motion" in OS.get_cmdline_user_args(): return
+    button.resized.connect(func() -> void: button.pivot_offset = button.size * 0.5)
+    button.button_down.connect(func() -> void: _press_down(button))
+    button.button_up.connect(func() -> void: _press_up(button))
+
+
+func _press_down(button: Button) -> void:
+    _kill_press_tween(button)
+    button.scale = Vector2(0.97, 0.97)
+
+
+func _press_up(button: Button) -> void:
+    _kill_press_tween(button)
+    var tween := create_tween()
+    _press_tweens[button.get_instance_id()] = tween
+    tween.tween_property(button, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_SPRING).set_ease(Tween.EASE_OUT)
+
+
+func _kill_press_tween(button: Button) -> void:
+    var key := button.get_instance_id()
+    if _press_tweens.has(key):
+        var old: Tween = _press_tweens[key]
+        if old and old.is_valid():
+            old.kill()
+        _press_tweens.erase(key)
+
+
+# 小弹一下（视图切换时）：从当前值起播，不跳变。
+func _pop(control: Control, from_scale: float = 0.99) -> void:
+    if "--reduce-motion" in OS.get_cmdline_user_args(): return
+    if not is_instance_valid(control) or control.size.x <= 0:
+        return
+    control.pivot_offset = control.size * 0.5
+    if control.scale.x > 0.995:
+        control.scale = Vector2(from_scale, from_scale)
+    var tween := create_tween()
+    tween.tween_property(control, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_SPRING).set_ease(Tween.EASE_OUT)
+
+
+# 入场：标题区和表单卡片弹簧弹入（阻尼默认临界，无回弹）。
+func _play_entrance() -> void:
+    if _classic_style or "--reduce-motion" in OS.get_cmdline_user_args(): return
+    if not is_instance_valid(_intro) or not is_instance_valid(_form):
+        return
+    if _intro.size.x <= 0 or _form.size.x <= 0:
+        return
+    for node in [_intro, _form]:
+        node.pivot_offset = node.size * 0.5
+        node.scale = Vector2(0.96, 0.96)
+        node.modulate.a = 0.0
+    var tween := create_tween().set_parallel(true)
+    tween.tween_property(_intro, "modulate:a", 1.0, 0.25)
+    tween.tween_property(_intro, "scale", Vector2.ONE, 0.45).set_trans(Tween.TRANS_SPRING).set_ease(Tween.EASE_OUT)
+    tween.tween_property(_form, "modulate:a", 1.0, 0.25)
+    tween.tween_property(_form, "scale", Vector2.ONE, 0.45).set_trans(Tween.TRANS_SPRING).set_ease(Tween.EASE_OUT)
+
 func _build_review() -> void:
     var v:=VBoxContainer.new()
     review=v
@@ -445,7 +1019,9 @@ func _build_review() -> void:
 
     var header:=HBoxContainer.new()
     v.add_child(header)
-    header.add_child(_label("确认路线",30,WHITE))
+    var review_title := _label("确认路线",30,WHITE)
+    review_title.add_theme_constant_override("font_spacing", -1)
+    header.add_child(review_title)
     header.add_child(_spacer())
     leave_review=_button("返回日记")
     leave_review.pressed.connect(_leave_review)
@@ -456,7 +1032,7 @@ func _build_review() -> void:
     v.add_child(review_note)
 
     review_columns=BoxContainer.new()
-    review_columns.vertical=size.x<855
+    review_columns.vertical=_is_stacked()
     review_columns.add_theme_constant_override("separation",16)
     v.add_child(review_columns)
 
@@ -477,6 +1053,11 @@ func _build_review() -> void:
     mode_picker=OptionButton.new()
     for title in LEG_LABELS: mode_picker.add_item(title)
     mode_picker.set_item_disabled(6,true)
+    for state in ["normal","hover","pressed","disabled"]:
+        mode_picker.add_theme_stylebox_override(state,_field_style(FIELD_EDGE))
+    mode_picker.add_theme_color_override("font_color", WHITE)
+    mode_picker.add_theme_color_override("font_hover_color", WHITE)
+    mode_picker.add_theme_color_override("font_disabled_color", Color("#819295"))
     mode_picker.item_selected.connect(func(j:int):
         var k:=_selected(route_list)
         if k>=0 and k<places.size()-1 and j<6:
@@ -568,6 +1149,7 @@ func _switch_review(to_review:bool) -> void:
     target.modulate.a=.85
     view_motion=create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
     view_motion.tween_property(target,"modulate:a",1.0,.14)
+    _pop(target, 0.99)
 
 func show_review(data:Dictionary) -> void:
     places=data.get("stops",[]).duplicate(true)
@@ -702,15 +1284,27 @@ func _build_pin_view() -> void:
     _form_views.add_child(pin_view)
     var header:=HBoxContainer.new()
     pin_view.add_child(header)
-    header.add_child(_label("地图选点",30,WHITE))
+    var pin_title := _label("地图选点",30,WHITE)
+    pin_title.add_theme_constant_override("font_spacing", -1)
+    header.add_child(pin_title)
     header.add_child(_spacer())
     var back:=_button("返回路线")
     header.add_child(back)
     back.pressed.connect(_close_pin_view)
     pin_help=_label("点门口附近的道路。滚轮缩放，放大后可拖动。",14,MUTED)
     pin_view.add_child(pin_help)
+    # 选点画布自己画地图底色，玻璃只露一圈边框——画布放进玻璃框里，留 8px 边。
+    var pin_frame := _glass_panel(14.0, GLASS_TINT)
+    pin_view.add_child(pin_frame)
+    var pin_margins := MarginContainer.new()
+    pin_margins.add_theme_constant_override("margin_left", 8)
+    pin_margins.add_theme_constant_override("margin_right", 8)
+    pin_margins.add_theme_constant_override("margin_top", 8)
+    pin_margins.add_theme_constant_override("margin_bottom", 8)
+    pin_frame.add_child(pin_margins)
     pin_canvas=PinPicker.new()
-    pin_view.add_child(pin_canvas)
+    pin_canvas.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    pin_margins.add_child(pin_canvas)
     pin_canvas.picked.connect(func(lon:float,lat:float):
         pin_point={"lon":lon,"lat":lat}
         pin_help.text="已选点。取个名字，然后加入路线。"
@@ -735,6 +1329,7 @@ func _build_pin_view() -> void:
     pin_keep=CheckBox.new()
     pin_keep.text="保存为常用"
     pin_keep.tooltip_text="只保存在本机，下次可以输入这个名字。"
+    pin_keep.add_theme_color_override("font_color", WHITE)
     meter.add_child(pin_keep)
     pin_confirm=_button("加入路线",true)
     pin_confirm.disabled=true
@@ -801,7 +1396,9 @@ func _build_history() -> void:
     history_view.hide()
     var header:=HBoxContainer.new()
     history_view.add_child(header)
-    header.add_child(_label("历史存档",30,WHITE))
+    var history_title := _label("历史存档",30,WHITE)
+    history_title.add_theme_constant_override("font_spacing", -1)
+    header.add_child(history_title)
     header.add_child(_spacer())
     var close:=_button("返回日记")
     close.pressed.connect(_close_history)
@@ -883,7 +1480,7 @@ func _build_region_downloader() -> void:
     var intro:=_label("先下载附近的路网和地图数据，再用 Tinyworlds 画图。",16,WHITE)
     intro.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(intro)
-    var privacy:=_label("首次联网只请求所选坐标范围，不上传日记。下载后可离线回放。",14,MUTED)
+    var privacy:=_label("只请求坐标范围，不上传日记。主源不可用时尝试备用源；下载后可离线回放。",14,MUTED)
     privacy.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(privacy)
     var quick:=OptionButton.new()

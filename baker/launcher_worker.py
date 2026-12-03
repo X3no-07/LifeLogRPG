@@ -83,9 +83,9 @@ def _bake(request: Dict[str, Any], progress: Callable[[str], None]) -> Path:
     config["bake"]["output_dir"] = output
     cached = _map_file(request)
     from .download_regions import cache_path
-    from .regional_map import downloaded_entry
+    from .regional_map import tinyworlds_region
     cache=cache_path(request) if request.get("region_cache") else None
-    downloaded=downloaded_entry(cache,city)
+    downloaded=tinyworlds_region(cached.parent.parent,city,cache) if cached.parent.name == 'regions' else None
     progress("map")
     matched=None
     if "stops" in request:

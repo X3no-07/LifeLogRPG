@@ -13,7 +13,9 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
-API = "https://overpass-api.de/api/interpreter"
+APIS = ("https://overpass-api.de/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter")
+RETRY_HTTP = {408, 429, 500, 502, 503, 504}
 AGENT = "LifeLogRPG/regions-0.1 (https://github.com/X3no-07/LifeLogRPG)"
 MAX_XML = 32 * 1024 * 1024
 MAX_PACKS = 96
@@ -74,21 +76,33 @@ out body qt;
 '''
 
 
-def fetch_osm(bounds):
-    url=API+"?"+urllib.parse.urlencode({"data":build_query(bounds)})
-    req=urllib.request.Request(url,headers={"User-Agent":AGENT,"Accept":"application/xml"})
-    try:
-        with urllib.request.urlopen(req,timeout=48) as r:
-            raw=r.read(MAX_XML+1)
-    except urllib.error.HTTPError as e:
-        if e.code in (429,502,503,504):
-            raise ValueError(f"地图数据源繁忙（HTTP {e.code}）。请稍后试或缩小半径；已有地图仍可用。") from None
-        raise ValueError(f"地图下载失败（HTTP {e.code}）。已有地图仍可用。") from None
-    except (OSError,ValueError):
-        raise ValueError("连接不到地图数据源。请检查网络，或使用已保存的地区地图。") from None
-    if len(raw)>MAX_XML:
-        raise ValueError("此处地图数据太密，请缩小半径再下载。")
-    return raw
+def fetch_osm(bounds, progress=None):
+    query = urllib.parse.urlencode({"data": build_query(bounds)})
+    failures = []
+    for index, endpoint in enumerate(APIS):
+        if index and progress:
+            progress("download_backup")
+        req = urllib.request.Request(endpoint + "?" + query,
+                                     headers={"User-Agent": AGENT, "Accept": "application/xml"})
+        try:
+            with urllib.request.urlopen(req, timeout=44) as response:
+                raw = response.read(MAX_XML + 1)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in RETRY_HTTP:
+                raise ValueError(f"地图下载失败（HTTP {exc.code}）。已有地图仍可用。") from None
+            failures.append(f"HTTP {exc.code}")
+        except OSError:
+            failures.append("连接失败或超时")
+        else:
+            if len(raw) > MAX_XML:
+                raise ValueError("此处地图数据太密，请缩小半径再下载。")
+            # An Overpass instance can report a timeout inside a 200 XML response.
+            if not raw or b"<remark>" in raw or b"<osm" not in raw[:4096]:
+                failures.append("结果不完整")
+                continue
+            return raw
+    raise ValueError("两个地图源都没下载成功（" + " / ".join(failures) +
+                     "）。请检查网络、稍后重试，或使用已下载地图。")
 
 
 def validate_snapshot(raw,bounds):
@@ -141,7 +155,7 @@ def _catalog(root):
     return regions
 
 
-def install(request,progress,fetch=fetch_osm):
+def install(request,progress,fetch=None):
     name=request.get("area_name","")
     if not isinstance(name,str) or not LABEL.fullmatch(name.strip()):
         raise ValueError("请给地图取一个 2–22 字的本地名称。")
@@ -162,7 +176,7 @@ def install(request,progress,fetch=fetch_osm):
     root.mkdir(parents=True,exist_ok=True)
     filename.parent.mkdir(parents=True,exist_ok=True)
     progress("download")
-    raw=fetch(bounds)
+    raw=fetch(bounds) if fetch is not None else fetch_osm(bounds,progress)
     progress("validate_download")
     xml,stats=validate_snapshot(raw,bounds)
     packed=gzip.compress(xml,compresslevel=5,mtime=0)

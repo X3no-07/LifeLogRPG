@@ -38,3 +38,22 @@ def map_file(data, city, cache=None):
     except (OSError, ValueError, TypeError, AttributeError):
         return None
     return None
+
+
+def tinyworlds_region(data, city, cache=None):
+    """Allow shipped OSM examples to use the same renderer as downloaded packs."""
+    entry = downloaded_entry(cache, city)
+    if entry:
+        return entry
+    from .download_regions import _catalog
+    try:
+        for bundled in _catalog(data):
+            ident = bundled.get("id", "")
+            if (bundled.get("city") == city and bundled.get("renderer") == "tinyworlds"
+                    and isinstance(ident, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,38}", ident)):
+                source = data / "regions" / (ident + ".osm.gz")
+                if source.is_file() and not source.is_symlink():
+                    return {**bundled, "map_path": str(source)}
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
