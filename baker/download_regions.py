@@ -187,7 +187,7 @@ def _terrain_status(map_file, bounds, progress, fetch):
         return {"landcover":"osm","landcover_bytes":0}
 
 
-def install(request,progress,fetch=None,terrain_fetch=None):
+def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None):
     name=request.get("area_name","")
     if not isinstance(name,str) or not LABEL.fullmatch(name.strip()):
         raise ValueError("请给地图取一个 2–22 字的本地名称。")
@@ -199,6 +199,9 @@ def install(request,progress,fetch=None,terrain_fetch=None):
     ident="pack-"+hashlib.sha256(json.dumps(bounds).encode()).hexdigest()[:14]
     filename=root/"regions"/(ident+".osm.gz")
     regions=_catalog(root)
+    from .water_repair import complete_water, fetch_relation
+    if water_fetch is None and fetch is None:
+        water_fetch=fetch_relation
     if terrain_fetch is None and fetch is None:
         from .worldcover import fetch_landcover
         terrain_fetch=fetch_landcover
@@ -206,8 +209,17 @@ def install(request,progress,fetch=None,terrain_fetch=None):
         if entry.get("city")==name and entry.get("id")!=ident:
             raise ValueError("此名称已保存了另一片区域，请另取名。")
         if entry.get("id")==ident and filename.is_file():
+            water_count=0
+            if water_fetch is not None:
+                try:
+                    with gzip.open(filename,"rb") as f:
+                        xml=f.read(MAX_XML+1)
+                    if len(xml)<=MAX_XML:
+                        water_count=complete_water(filename,xml,progress,water_fetch)
+                except (OSError,ValueError,ET.ParseError,EOFError):
+                    pass
             terrain=_terrain_status(filename,bounds,progress,terrain_fetch)
-            return {"entry":entry,"cached":True,**terrain}
+            return {"entry":entry,"cached":True,"water_areas_repaired":water_count,**terrain}
     if len(regions)>=MAX_PACKS:raise ValueError("最多保存 96 个地区地图。")
     root.mkdir(parents=True,exist_ok=True)
     filename.parent.mkdir(parents=True,exist_ok=True)
@@ -233,5 +245,6 @@ def install(request,progress,fetch=None,terrain_fetch=None):
            "source":source,"stats":stats,"downloaded_at":int(time.time())}
     out=[x for x in regions if x.get("id")!=ident]+[entry]
     _atomic(root/"regions.json",json.dumps({"regions":out},ensure_ascii=False,separators=(",",":")).encode())
+    water_count=complete_water(filename,xml,progress,water_fetch)
     terrain=_terrain_status(filename,bounds,progress,terrain_fetch)
-    return {"entry":entry,"cached":False,**terrain}
+    return {"entry":entry,"cached":False,"water_areas_repaired":water_count,**terrain}

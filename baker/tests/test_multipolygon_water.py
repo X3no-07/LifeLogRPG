@@ -97,3 +97,27 @@ def test_merge_parallel_lanes_real_avenue_merges():
     out = _merge_parallel_lanes(roads)
     assert len(out) == 1
     assert 1 < out[0]["w"] <= 12
+
+
+def test_missing_outer_does_not_invent_shore_or_building():
+    raw=_mp_raw()
+    raw["elements"]=[e for e in raw["elements"] if e.get("id")!=11]
+    assert parse_overpass(raw)["water"]==[]
+    raw["elements"][-1]["tags"]={"type":"multipolygon","building":"yes"}
+    assert parse_overpass(raw)["buildings"]==[]
+
+
+def test_building_relation_is_one_building_and_preserves_courtyard():
+    raw=_mp_raw()
+    raw["elements"][-1]["tags"]={"type":"multipolygon","building":"school","name":"测试楼"}
+    raw["elements"][-1]["members"]=[{"type":"way","ref":10,"role":"outer"},
+                                     {"type":"way","ref":12,"role":"inner"}]
+    raw["elements"][-4]["nodes"]=[1,2,3,4,1]
+    raw["elements"][-4]["tags"]={"building":"yes","building:levels":"4"}
+    data=parse_overpass(raw)
+    assert len(data["buildings"])==1
+    from baker.desktop_tinyworlds import local_features
+    b=local_features(data,infer_missing_heights=True)["buildings"][0]
+    assert b["floors"]==4
+    assert b["kind"]=="school"
+    assert len(b["holes"])==1

@@ -17,7 +17,7 @@ STEP = 1 / 12000
 TILE_SIDE = 36000
 MAX_TRANSFER = 6 * 1024 * 1024
 MAX_CELLS = 380_000
-CLASSES = {10:"forest", 20:"scrub", 30:"meadow", 90:"wetland"}
+CLASSES = {10:"forest", 20:"scrub", 30:"meadow", 80:"lake", 90:"wetland"}
 
 
 def _ranges(url, start, n, timeout):

@@ -88,7 +88,7 @@ def local_features(osm, xml=None, *, infer_missing_heights=False):
             height = illustrative_height(f)
             if height is not None:
                 basis = "illustrative"
-        buildings.append({"nodes":pts,"kind":tags.get("building:use") or tags.get("building") or f.get("class"),
+        buildings.append({"nodes":pts,"holes":f.get("holes",[]),"kind":tags.get("building:use") or tags.get("building") or f.get("class"),
            "height":height, "floors":floors, "height_basis":basis, "base":base, "part":part,
            "roof_shape":tags.get("roof:shape"),
            "roof_height":_osm_metres(tags.get("roof:height")),"facade_color":tags.get("building:colour"),
@@ -149,10 +149,19 @@ def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,
     if not all(w-.0002<=x<=e+.0002 and s-.0002<=y<=n+.0002 for x,y in route):
         raise ValueError("路线出了已下载范围，请调整路线或另下载附近地区。")
     xml=_read_osm(Path(entry["map_path"]))
+    allow_water_fallback = False
+    if not showcase_baseline:
+        from .water_repair import cached_water, incomplete_ids
+        repaired=cached_water(Path(entry["map_path"]))
+        seen={f["osm_relation"] for f in repaired}
+        allow_water_fallback=bool(set(incomplete_ids(xml.encode() if isinstance(xml,str) else xml))-seen)
+        if repaired:
+            osm={**osm,"water":[f for f in osm.get("water",[]) if f.get("osm_relation") not in seen]+repaired}
     use_height_estimates = str(entry.get("id", "")).startswith("pack-") and not showcase_baseline
     features=local_features(osm,xml,infer_missing_heights=use_height_estimates)
     try:
-        extra_surface=load_surface(entry)
+        extra_surface=[f for f in load_surface(entry) if f["kind"]!="lake" or allow_water_fallback
+                       or entry.get("id")=="jining-schools"]
     except (OSError,ValueError,TypeError,KeyError):
         extra_surface=[]
     if showcase_baseline:

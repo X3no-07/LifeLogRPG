@@ -4,7 +4,7 @@ const ReplayHistory := preload("res://scripts/replay_history.gd")
 const ReplayScene := preload("res://scenes/diary_replay.tscn")
 const START_WORKER := "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('baker.launcher_worker',run_name='__main__',alter_sys=True)"
 const BAKE_TIMEOUT_SECONDS := 180
-const BAKE_STAGES := {"place_lookup":"在线搜索地点","local_places":"读取本机地图地点","download_landcover":"下载同一区域的 ESA 卫星地表","download":"下载所选地区路网和地图数据","download_backup":"主地图源不可用，正在尝试备用源","validate_download":"验证数据与统计图层","save_region":"保存离线地图包","map":"在离线地图里找景点、计算路线", "render":"绘制斜视像素地图"}
+const BAKE_STAGES := {"place_lookup":"在线搜索地点","local_places":"读取本机地图地点","download_landcover":"下载同一区域的 ESA 卫星地表","download_water":"补齐本区不完整的水面边界","download":"下载所选地区路网和地图数据","download_backup":"主地图源不可用，正在尝试备用源","validate_download":"验证数据与统计图层","save_region":"保存离线地图包","map":"在离线地图里找景点、计算路线", "render":"绘制斜视像素地图"}
 var _replay_scene: Node
 var _job_dir := ""
 var _worker_pid := -1

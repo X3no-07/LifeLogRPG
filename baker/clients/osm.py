@@ -240,6 +240,33 @@ def _stitch_rings(member_lists: List[List[Tuple[float, float]]]
     return rings
 
 
+def _ring_contains(ring, point):
+    x,y=point
+    inside=False
+    for (a,b),(c,d) in zip(ring,ring[1:]):
+        if (b>y)!=(d>y) and x < (c-a)*(y-b)/(d-b)+a:
+            inside=not inside
+    return inside
+
+
+def _ring_key(nodes):
+    # OSM may tag both a relation and its identical outer way.
+    return frozenset(nodes[:-1])
+
+
+def _building(coords, tags, *, doorways=(), holes=()):
+    try:
+        levels=int(float(tags.get("building:levels","1")))
+    except (ValueError, TypeError, OverflowError):
+        levels=1
+    return {"building":tags.get("building",tags.get("building:part","yes")),
+            "name":_place_name(tags),"levels":max(1,min(levels,20)),
+            "interior":_classify_interior(tags),
+            "part":"building:part" in tags and "building" not in tags,
+            "nodes":coords,"holes":list(holes),"tags":tags,
+            "entrances":list(dict.fromkeys(doorways))}
+
+
 # ----------------------------------------------------------------------------
 #  OSM 数据解析: raw JSON -> 结构化 way 列表
 # ----------------------------------------------------------------------------
@@ -316,26 +343,8 @@ def parse_overpass(raw: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
                             (tags.get("highway") == "footway" and tags.get("area") == "yes")):
                 ground.append({"kind": "plaza", "name": tags.get("name", ""), "nodes": coords})
         elif "building" in tags or "building:part" in tags:
-            # P1.2: 提 building:levels, 默认 1
-            levels_str = tags.get("building:levels", "1")
-            try:
-                levels = int(float(levels_str))
-            except (ValueError, TypeError):
-                levels = 1
-            levels = max(1, min(levels, 20))   # clamp [1, 20]
-            # P1.3: 提室内类别 (amenity / shop / office / tourism 优先级递减)
-            interior = _classify_interior(tags)
-            buildings.append({
-                "building": tags.get("building", tags.get("building:part", "yes")),
-                "name": _place_name(tags),
-                "levels": levels,
-                "interior": interior,   # P1.3: {category, raw_tag} or None
-                "part": "building:part" in tags and "building" not in tags,
-                "nodes": coords,
-                "tags": tags,
-                "entrances": list(dict.fromkeys(entrances[str(nid)] for nid in node_ids
-                                                   if str(nid) in entrances)),
-            })
+            buildings.append(_building(coords,tags,doorways=(entrances[str(nid)] for nid in node_ids
+                                                               if str(nid) in entrances)))
         elif "waterway" in tags or tags.get("natural") == "water":
             water.append({
                 "type": "river" if "waterway" in tags else "lake",
@@ -358,43 +367,59 @@ def parse_overpass(raw: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
                     "name": tags.get("name", ""),
                     "nodes": coords,
                 })
-    # multipolygon 水体 (只处理 natural=water / waterway 的 relation):
-    # 大湖的外环常是 25+ 条无标签 way, 只看 way 会丢整个湖。外环按端点
-    # 拼成闭合环进 water, 内环 (堤 / 岛) 挂 holes, 栅格化与渲染时抠回陆地。
-    # 只认水, 不认别的 multipolygon (行政区划、建筑群等不管)。
-    ways_by_id: Dict[str, List[Tuple[float, float]]] = {}
+    # 关系几何只用确实完整的线段。不会把缺失的岸线用直线封起来。
+    ways_by_id = {}
+    entrances_by_way = {}
     for el in elements:
         if el.get("type") != "way":
             continue
-        coords = [nodes_by_id[str(nid)] for nid in el.get("nodes", [])
-                  if str(nid) in nodes_by_id]
-        if len(coords) >= 2:
-            ways_by_id[str(el["id"])] = coords
+        keys=[str(nid) for nid in el.get("nodes", [])]
+        if len(keys) >= 2 and all(k in nodes_by_id for k in keys):
+            key=str(el["id"])
+            ways_by_id[key]=[nodes_by_id[k] for k in keys]
+            entrances_by_way[key]=[entrances[k] for k in keys if k in entrances]
+    exact_buildings={(_ring_key(b["nodes"]),b["part"]):i for i,b in enumerate(buildings)
+                     if len(b["nodes"])>=4 and b["nodes"][0]==b["nodes"][-1]}
     for el in elements:
         if el.get("type") != "relation":
             continue
-        tags = el.get("tags", {})
-        if tags.get("type") != "multipolygon":
+        tags=el.get("tags",{})
+        building="building" in tags or "building:part" in tags
+        is_water=tags.get("natural")=="water" or tags.get("waterway")=="riverbank"
+        if tags.get("type")!="multipolygon" or not (building or is_water):
             continue
-        if tags.get("natural") != "water" and "waterway" not in tags:
+        outer_ids=[]; inner_ids=[]
+        for m in el.get("members",[]) or []:
+            if m.get("type")!="way": continue
+            role=m.get("role")
+            if role in ("outer",""): outer_ids.append(str(m["ref"]))
+            if role=="inner": inner_ids.append(str(m["ref"]))
+        if not outer_ids or (building and any(k not in ways_by_id for k in outer_ids+inner_ids)):
             continue
-        members = el.get("members", []) or []
-        outers = [ways_by_id[str(m["ref"])] for m in members
-                  if m.get("type") == "way" and m.get("role") == "outer"
-                  and str(m.get("ref")) in ways_by_id]
-        inners = [ways_by_id[str(m["ref"])] for m in members
-                  if m.get("type") == "way" and m.get("role") == "inner"
-                  and str(m.get("ref")) in ways_by_id]
-        holes = [ring for ring in _stitch_rings(inners) if len(ring) >= 3]
-        for ring in _stitch_rings(outers):
-            if len(ring) < 3:
-                continue
-            water.append({
-                "type": "lake",
-                "name": tags.get("name", ""),
-                "nodes": ring,
-                "holes": holes,
-            })
+        def closed(r):
+            return len(r)>=4 and r[0]==r[-1]
+        rings=_stitch_rings([ways_by_id[k] for k in outer_ids if k in ways_by_id])
+        holes=_stitch_rings([ways_by_id[k] for k in inner_ids if k in ways_by_id])
+        if building and not all(closed(r) for r in rings+holes):
+            continue
+        rings=[r for r in rings if closed(r)]
+        holes=[r for r in holes if closed(r)]
+        for ring in rings:
+            local_holes=[h for h in holes if _ring_contains(ring,h[0])]
+            if building:
+                part="building:part" in tags and "building" not in tags
+                key=(_ring_key(ring),part)
+                existing=exact_buildings.get(key)
+                prior={} if existing is None else buildings[existing]["tags"]
+                merged=_building(ring,{**prior,**tags},holes=local_holes,
+                                 doorways=(p for k in outer_ids for p in entrances_by_way[k] if p in ring))
+                if existing is not None:buildings[existing]=merged
+                else:
+                    exact_buildings[key]=len(buildings)
+                    buildings.append(merged)
+            elif is_water:
+                water.append({"type":"lake","name":_place_name(tags),"nodes":ring,
+                              "holes":local_holes,"osm_relation":str(el["id"])})
     return {"roads": roads, "buildings": buildings, "water": water,
             "green": green, "ground": ground, "places": places}
 
