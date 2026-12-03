@@ -63,7 +63,7 @@ python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json da
 
 ### 在启动器下载地区地图
 
-点击日记页的「下载地图」，选择公开地点示例或输入 WGS84 经纬度及 0.6–2 公里半径。首次只向 Overpass 请求地图范围（主源不可用时再试一个备用实例），不发送日记；请求结果保存在用户目录，重复选择相同范围复用缓存。之后在地区下拉选择新地图，确认路线后由本地 Tinyworlds 原始光栅器画图，没有 API Key 和图库预制要求。下载区外显示为无数据，不画成海。渲染器附在发行包内（Node.js + MIT 渲染模块），日常使用无需单独安装。
+点击日记页的「下载地图」，搜索公开地名，或手填 WGS84 经纬度及 0.6–2 公里半径。小范围优先用 OSM 地图接口，必要时使用 Overpass；不发送日记。请求结果保存在用户目录，重复选择相同范围复用缓存。之后在地区下拉选择新地图，确认路线后由本地 Tinyworlds 原始光栅器画图，没有 API Key 和图库预制要求。下载区外显示为无数据，不画成海。渲染器附在发行包内（Node.js + MIT 渲染模块），日常使用无需单独安装。
 
 地图包含 OSM 能提供的路网、地名、建筑、入口、水系、地表、交通关系。地址未标注、楼高/类别缺失、公共交通关系不全时不会声称真实完整；同一目录保留现有内置地图，原有精细补充层不因下载被覆盖。新下载包默认只用 OSM；不自动下载 Overture/CNBH，不附室内平面或实时时刻表。对于跨很长距离需拆段的路线，不会偷偷下载全国。大量分发请改接适合规模的镜像服务，而不是批量访问公共 Overpass。
 
@@ -75,6 +75,18 @@ python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json da
 可用 `tools/prepare_jining_showcase.py <runtime/data> <WorldCover局部分类GeoJSON>` 重建预绘资源。GeoJSON 由同范围 WorldCover WGS84 裁片经 `gdal_polygonize.py` 生成，字段为 `land_class`。只有路线一致才复用预绘图；不同路线可继续按相同地区图层渲染，路网和地点索引不读取美术图层。
 
 新版地区包默认用与济宁示例一致的街景画法：按 OSM 的绿地、校园和地块类型上色，保留细路线和固定字号的标注。下载同一区域时尝试读取 ESA WorldCover 2021 v200 的交叠分块（HTTP Range，下载上限 6 MiB；不是下载整块卫星 TIFF），只缓存小范围分类结果。没有卫星图层时保留 OSM 景物，不假造绿地；树木生成和缺失楼高的画法仍是示意。已经下载的地区可重选同一范围补地表，不会重下可用路网。西湖与济宁固定示例的预绘图不变。Overture 补楼与 CNBH 楼高不作为全国自动下载。
+
+### 沿江水面与建筑缺口
+
+小范围地图若只拿到河湖的一部分岸线，下载时按已有水面关系补取缺失边界，最多补三项。补齐数据只用于绘图，不改变道路、地点或下载框；失败时可在已有 ESA WorldCover 中用永久水体分类辅助。已经下载的地区可用相同范围再点一次下载补水面，然后重新生成回放。程序会拼接分段建筑轮廓并保留院子，但不会编造未标注的楼。
+
+需要额外的真轮廓时，开发者可安装 DuckDB（带 httpfs 与 spatial）和 Shapely，按该地图自身坐标从 [Overture 正式数据](https://docs.overturemaps.org/getting-data/cloud-sources/) 生成去重图层：
+
+```powershell
+python tools/overture_region_buildings.py <已下载的地区.osm.gz> --release 2026-11-18.0
+```
+
+图层和该地区文件放在同一目录，只补画，不改路网。无预置便携版不附 Overture 数据、DuckDB 或 Shapely，不会自动下载这个可选图层。没有真高度/楼层就仍画示意。
 
 ### 崂山校区校内示例
 
@@ -92,7 +104,7 @@ python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json da
 
 ### 无预置 Windows 版
 
-导出 `Windows Clean`，便携包保留 `runtime/baker`、Python、Node、Tinyworlds 及配置，`runtime` 下放一个空文件 `no-presets`，不附任何 `runtime/data` 地图文件或路线存档。首次打开时不预填日记，也不提供下载位置的快捷示例。已有本机地图和历史存档不受影响。先通过「下载地图」手填 WGS84 经纬度，下载后可断网回放；小片区优先尝试 OSM 地图 API，失败时再用 Overpass，地表分类不可用仍可使用基础地图。
+导出 `Windows Clean`，便携包保留 `runtime/baker`、Python、Node、Tinyworlds 及配置，`runtime` 下放一个空文件 `no-presets`，不附任何 `runtime/data` 地图文件或路线存档。首次打开时不预填日记，也不提供下载位置的快捷示例。已有本机地图和历史存档不受影响。先通过「下载地图」搜索地名或手填 WGS84 经纬度，下载后可断网回放；小片区优先尝试 OSM 地图 API，失败时再用 Overpass，地表分类不可用仍可使用基础地图。
 
 ### 用地名下载地图、查看楼高来源
 
