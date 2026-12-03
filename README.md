@@ -126,4 +126,4 @@ python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json da
 
 地图包含 OSM 能提供的路网、地名、建筑、入口、水系、地表、交通关系。地址未标注、楼高/类别缺失、公共交通关系不全时不会声称真实完整；同一目录保留现有内置地图，原有精细补充层不因下载被覆盖。新下载包默认只用 OSM；不自动下载 Overture/CNBH，不附室内平面或实时时刻表。对于跨很长距离需拆段的路线，不会偷偷下载全国。大量分发请改接适合规模的镜像服务，而不是批量访问公共 Overpass。
 
-启动器默认使用深色双栏。开发时可用环境变量 `LIFELOG_BACKDROP` 预览玻璃天气界面（`dusk`、`sunny`、`rainy`、`cloudy`、`snowy` 等），不影响地区包和回放。
+启动器默认使用黄昏玻璃界面，直接启动即可。开发时可用环境变量 `LIFELOG_BACKDROP` 预览其他天气（`sunny`、`rainy`、`cloudy`、`snowy` 等），或用 `classic` 恢复旧深色界面；不影响地区包和回放。

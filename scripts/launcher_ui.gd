@@ -38,7 +38,7 @@ const ERROR := Color("#ffad9e")
 # 背景模式开关：dusk（默认黄昏）| night（深蓝夜底）| light（浅色）| realmap（真地图）| minimal（深色极简）| sunny（晴）| rainy（雨）| cloudy（阴）| snowy（雪）
 # 出备选图时用环境变量 LIFELOG_BACKDROP 覆盖；不设就用下面这个默认值。
 const BACKDROP_MODE := "dusk"
-var _classic_style := true
+var _classic_style := false
 const OLD_MINT := Color("#97debd")
 const GOLD := Color("#f4d17d")
 var _backdrop_mode := BACKDROP_MODE
@@ -128,9 +128,9 @@ var _last_window_size := Vector2i.ZERO
 
 # 按背景模式设调色板；在 _ready() 最开头跑，建 UI 之前颜色就定好了。
 func _apply_palette() -> void:
-    var env_mode := OS.get_environment("LIFELOG_BACKDROP")
+    var env_mode := OS.get_environment("LIFELOG_BACKDROP").strip_edges().to_lower()
+    _classic_style = env_mode == "classic"
     if env_mode in ["dusk", "night", "light", "realmap", "minimal", "sunny", "rainy", "cloudy", "snowy"]:
-        _classic_style = false
         _backdrop_mode = env_mode
     # 亮底模式都走浅色调色板（深字 + 白玻璃），字在亮天上才看得清；雨是暗底，不用换。
     if _backdrop_mode in ["light", "sunny", "cloudy", "snowy"]:
