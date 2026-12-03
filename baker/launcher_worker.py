@@ -94,6 +94,14 @@ def _review(request):
             diary_route=mask_quotes(raw.strip())
             diary_route,aliases=_bundled_place_aliases(diary_route,map_path,request["city"],pins)
             result=index.preview(diary_route)
+            local=request.get("suggested_stops")
+            if isinstance(local,list) and len(local)==2:
+                from .route_review import _choice
+                selected=index.select(local)
+                expected=f"从{selected[0][0]}步行到{selected[1][0]}。"
+                if raw.strip()==expected:
+                    result["stops"]=[_choice(name,source) for name,source in selected]
+                    result["ambiguous"]=[]
             if aliases:
                 result["bundled_aliases"]=aliases
             annotate(diary_route,result["stops"])
@@ -191,6 +199,21 @@ def main(argv: Optional[list] = None) -> int:
                 if request.get("action")=="download_pack":
                     from .download_regions import install
                     result={"ok":True,**install(request,progress)}
+                    from .place_search import save_focus
+                    save_focus(request["region_cache"], result["entry"], request.get("place_focus"))
+                elif request.get("action")=="place_lookup":
+                    from .download_regions import cache_path
+                    from .place_search import find_places
+                    progress("place_lookup")
+                    result={"ok":True,**find_places(request.get("query"),cache_path(request))}
+                elif request.get("action")=="local_places":
+                    from .place_search import local_places
+                    from .route_review import open_index
+                    progress("local_places")
+                    source=_map_file(request)
+                    with open_index(source) as index:
+                        result={"ok":True,**local_places(index,source)}
+                    result["city"]=request["city"]
                 elif request.get("action") in ("preview","search","pin_map"):
                     result={"ok":True,**_review(request)}
                 else:

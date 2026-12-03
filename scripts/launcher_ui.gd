@@ -28,6 +28,8 @@ signal history_replay_requested(job: String)
 signal search_requested(query: String)
 signal review_approved(places: Array)
 signal regional_download_requested(details: Dictionary)
+signal region_search_requested(query: String)
+signal local_places_requested(label: String)
 signal pin_map_requested(focus: Dictionary)
 signal pin_added(point: Dictionary, remember: bool)
 const OLD_INK := Color("#13232c")
@@ -291,6 +293,7 @@ func _build_form() -> void:
     diary=_text_area("下载地区地图后，输入你的路线日记。" if _no_presets else "例如：下午先去豫园，后来走到外滩。")
     diary.custom_minimum_size.y=116
     diary.text_changed.connect(_sync_submit)
+    diary.text_changed.connect(_refresh_local_places)
     body.add_child(diary)
 
     var actions:=HBoxContainer.new()
@@ -326,6 +329,7 @@ func _build_form() -> void:
     )
     actions.add_child(example_button)
     example_button.visible=not _no_presets
+    _build_local_places(body)
 
     button=_button("识别地点",true)
     button.custom_minimum_size.y=48
@@ -433,6 +437,7 @@ func _city_value(i:int) -> String:
 
 func _switch_city(i:int) -> void:
     var old_example:=previous_example
+    _update_local_context(_city_value(i))
     if _no_presets:
         previous_example=""
         hint.text="没有预装地图。请先点击「下载地图」。" if _city_value(i).is_empty() else "使用本机地区地图，识别地点和回放不需要 Key。"
@@ -474,6 +479,11 @@ func set_busy(b:bool) -> void:
     busy=b
     diary.editable=not b
     city.disabled=b
+    if is_instance_valid(_region_search_button): _region_search_button.disabled=b
+    if is_instance_valid(_region_search_query): _region_search_query.editable=not b
+    if is_instance_valid(_region_use_button): _region_use_button.disabled=b or _region_candidate_list.get_selected_items().is_empty()
+    for pick in _place_pick_buttons:
+        pick.disabled=b or _local_place_list.get_selected_items().is_empty()
     duration.editable=not b
     example_button.disabled=b or previous_example.is_empty()
     history_button.disabled=b
@@ -1515,7 +1525,281 @@ func _close_history() -> void:
     history_button.grab_focus()
 
 
+var _local_places: Array = []
+var _visible_local_places: Array = []
+var _local_places_city := ""
+var _local_places_panel: VBoxContainer
+var _local_places_details: VBoxContainer
+var _local_toggle: Button
+var _local_place_list: ItemList
+var _local_filter: LineEdit
+var _local_places_state: Label
+var _local_pick_state: Label
+var _local_origin: Dictionary
+var _local_end: Dictionary
+var _local_generated := ""
+var _place_pick_buttons: Array[Button] = []
+
+func _build_local_places(body: VBoxContainer) -> void:
+    _local_places_panel=VBoxContainer.new()
+    _local_places_panel.add_theme_constant_override("separation",6)
+    body.add_child(_local_places_panel)
+    var bar:=HBoxContainer.new()
+    _local_places_panel.add_child(bar)
+    var toggle:=_button("本机常用地点")
+    toggle.toggle_mode=true
+    _local_toggle=toggle
+    bar.add_child(toggle)
+    _local_places_state=_label("",13,MUTED)
+    _local_places_state.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    _local_places_state.clip_text=true
+    bar.add_child(_local_places_state)
+    _local_places_details=VBoxContainer.new()
+    _local_places_details.add_theme_constant_override("separation",5)
+    _local_places_panel.add_child(_local_places_details)
+    _local_places_details.hide()
+    toggle.toggled.connect(func(enabled:bool): _local_places_details.visible=enabled)
+    _local_filter=LineEdit.new()
+    _style_line_edit(_local_filter)
+    _local_filter.placeholder_text="在本机地图里找地点"
+    _local_filter.max_length=50
+    _local_filter.text_changed.connect(func(_text:String): _refresh_local_places())
+    _local_places_details.add_child(_local_filter)
+    _local_place_list=_list(105)
+    _local_places_details.add_child(_local_place_list)
+    var controls:=HBoxContainer.new()
+    controls.add_theme_constant_override("separation",6)
+    _local_places_details.add_child(controls)
+    for role in ["起点","终点"]:
+        var choose:=_button("设为"+role)
+        choose.pressed.connect(func():
+            var i:=_selected(_local_place_list)
+            if i>=0 and i<_visible_local_places.size():
+                _choose_local_stop(role,_visible_local_places[i]))
+        choose.disabled=true
+        _place_pick_buttons.append(choose)
+        controls.add_child(choose)
+    _local_place_list.item_selected.connect(func(_i:int):
+        for choose in _place_pick_buttons: choose.disabled=busy)
+    _local_pick_state=_label("",13,MUTED)
+    _local_pick_state.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    _local_pick_state.clip_text=true
+    controls.add_child(_local_pick_state)
+    _local_places_panel.hide()
+
+func _update_local_context(label:String) -> void:
+    if not is_instance_valid(_local_places_panel): return
+    if label.is_empty():
+        _local_places_panel.hide()
+        return
+    # Only map packs are small enough to present as a useful nearby list.
+    if not _no_presets and label in ["上海","杭州","济宁"]:
+        _local_places_panel.hide()
+        return
+    _local_places_panel.show()
+    if label==_local_places_city and not _local_places.is_empty(): return
+    _local_places_city=label
+    _local_places.clear()
+    _local_origin={}
+    _local_end={}
+    _local_generated=""
+    _local_pick_state.text=""
+    _local_filter.clear()
+    _refresh_local_places()
+    _local_places_state.text="读取本机地图地点…"
+    call_deferred("_request_local_context",label)
+
+func _request_local_context(label:String) -> void:
+    if not busy and _city_value(city.selected)==label and not label.is_empty():
+        local_places_requested.emit(label)
+
+func show_local_places(label:String,result:Array,bounded:bool) -> void:
+    if label!=_city_value(city.selected) or label!=_local_places_city: return
+    _local_places=result
+    if not result.is_empty(): _local_toggle.button_pressed=true
+    _local_places_state.text="边界内 / 附近 · %d 项" % result.size() if bounded else "本机区域内 · %d 项" % result.size()
+    if result.is_empty(): _local_places_state.text="本机地图没有可推荐的命名地点。"
+    _refresh_local_places()
+
+func _route_fragment() -> String:
+    var text:String=diary.text.strip_edges()
+    if text.is_empty() or text.ends_with("。") or text.ends_with("？") or text.length()>120:
+        return ""
+    var tail:=text
+    for prefix in ["步行到","走到","骑车到","到","经过","从","去","，","。","\n"]:
+        if tail.contains(prefix): tail=tail.get_slice(prefix,tail.count(prefix))
+    tail=tail.strip_edges()
+    return tail if tail.length() in range(1,19) and not tail.contains(" ") else ""
+
+func _refresh_local_places() -> void:
+    if not is_instance_valid(_local_place_list): return
+    _local_place_list.clear()
+    _visible_local_places.clear()
+    var typed:=_local_filter.text.strip_edges().to_lower()
+    var q:=typed if not typed.is_empty() else _route_fragment().to_lower()
+    var category_names: Dictionary={"restaurant":"餐饮","library":"图书馆","square":"广场","university":"校园","school":"学校","college":"学校","residential":"居住区","bus_stop":"公交站","transport_station":"车站","park":"公园","shopping":"购物","shop":"商店"}
+    var inside:=0
+    var nearby:=0
+    for row in _local_places:
+        var title:=str(row.get("name",""))
+        if title.is_empty() or (not q.is_empty() and not title.to_lower().contains(q)): continue
+        var outside:bool=row.get("scope")=="附近"
+        if q.is_empty() and (nearby>=6 if outside else inside>=8): continue
+        if outside: nearby+=1
+        else: inside+=1
+        _visible_local_places.append(row)
+        _local_place_list.add_item("%s · %s · %s" % [title,category_names.get(row.get("category",""),"地点"),row.get("scope","区域内")])
+        if _visible_local_places.size()>=20: break
+    for choose in _place_pick_buttons: choose.disabled=true
+    if _visible_local_places.is_empty() and not q.is_empty():
+        _local_place_list.add_item("未找到对应地名")
+        _local_place_list.set_item_selectable(0,false)
+
+func _choose_local_stop(role:String,row:Dictionary) -> void:
+    if busy or row.is_empty(): return
+    if role in ["起点","start"]: _local_origin=row.duplicate(true)
+    elif role in ["终点","end"]: _local_end=row.duplicate(true)
+    else: return
+    _local_pick_state.text="%s → %s" % [_local_origin.get("name","未选起点"),_local_end.get("name","未选终点")]
+    if _local_origin.is_empty() or _local_end.is_empty(): return
+    if _local_origin.get("osm")==_local_end.get("osm") and _local_origin.get("kind")==_local_end.get("kind"):
+        _local_pick_state.text="请选择两个不同地点。"
+        return
+    _local_generated="从%s步行到%s。" % [_local_origin["name"],_local_end["name"]]
+    diary.text=_local_generated
+    _sync_submit()
+
+func preselected_local_route() -> Array:
+    if not _local_generated.is_empty() and diary.text.strip_edges()==_local_generated and not _local_origin.is_empty() and not _local_end.is_empty():
+        return [_local_origin,_local_end]
+    return []
+
+
+var _region_search_query: LineEdit
+var _region_search_button: Button
+var _region_candidate_list: ItemList
+var _region_use_button: Button
+var _region_preview_link: Button
+var _region_selection: Label
+var _region_manual: VBoxContainer
+var _region_candidates: Array = []
+var _region_focus: Dictionary = {}
+
+func _build_place_search(parent: VBoxContainer) -> void:
+    var search:=HBoxContainer.new()
+    search.add_theme_constant_override("separation",8)
+    parent.add_child(search)
+    _region_search_query=LineEdit.new()
+    _style_line_edit(_region_search_query)
+    _region_search_query.max_length=80
+    _region_search_query.placeholder_text="搜地点、校区或街区"
+    _region_search_query.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    _region_search_query.text_submitted.connect(func(_q:String): _submit_region_search())
+    _region_search_query.text_changed.connect(func(_q:String):
+        if not _region_focus.is_empty():
+            _regions_name.clear()
+            _regions_lon.clear()
+            _regions_lat.clear()
+        _region_focus={}
+        _region_candidates.clear()
+        _region_candidate_list.clear()
+        _region_candidate_list.hide()
+        _region_use_button.hide()
+        _region_preview_link.hide()
+        _region_selection.text=""
+        _set_region_download_disabled(not _region_manual.visible))
+    search.add_child(_region_search_query)
+    _region_search_button=_button("搜索",true)
+    _region_search_button.pressed.connect(_submit_region_search)
+    search.add_child(_region_search_button)
+    _region_candidate_list=_list(123)
+    _region_candidate_list.item_selected.connect(func(i:int):
+        _region_use_button.disabled=busy
+        _region_preview_link.visible=true
+        if not _region_candidates[i].is_empty():
+            var row: Dictionary=_region_candidates[i]
+            _region_selection.text="候选位置：%s · %s" % [row.get("name",""),row.get("district","")])
+    _region_candidate_list.item_activated.connect(_use_region_candidate)
+    _region_candidate_list.hide()
+    parent.add_child(_region_candidate_list)
+    var choose_row:=HBoxContainer.new()
+    choose_row.add_theme_constant_override("separation",8)
+    parent.add_child(choose_row)
+    _region_use_button=_button("选中此地区")
+    _region_use_button.hide()
+    _region_use_button.pressed.connect(func(): _use_region_candidate(_selected(_region_candidate_list)))
+    choose_row.add_child(_region_use_button)
+    _region_preview_link=_button("地图预览 ↗")
+    _region_preview_link.tooltip_text="在浏览器查看这个候选位置（OpenStreetMap）"
+    _region_preview_link.hide()
+    _region_preview_link.pressed.connect(func():
+        var i:=_selected(_region_candidate_list)
+        if i>=0 and i<_region_candidates.size():
+            var row:Dictionary=_region_candidates[i]
+            var x:=float(row["pin_lon"])
+            var y:=float(row["pin_lat"])
+            OS.shell_open("https://www.openstreetmap.org/?mlat=%.6f&mlon=%.6f#map=16/%.6f/%.6f"%[y,x,y,x]))
+    choose_row.add_child(_region_preview_link)
+    _region_selection=_label("",14,MUTED)
+    _region_selection.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+    parent.add_child(_region_selection)
+
+func _submit_region_search() -> void:
+    if busy: return
+    var query:=_region_search_query.text.strip_edges()
+    if query.length()<2:
+        region_job_message("请输入至少两个字的地点名。",true)
+        return
+    _region_focus={}
+    _region_candidates.clear()
+    _region_candidate_list.clear()
+    _region_candidate_list.hide()
+    _region_use_button.hide()
+    _region_preview_link.hide()
+    _region_selection.text=""
+    _regions_name.clear()
+    _regions_lon.clear()
+    _regions_lat.clear()
+    _set_region_download_disabled(true)
+    region_search_requested.emit(query)
+
+func show_region_candidates(result:Array,cached:bool) -> void:
+    _region_candidates=result
+    _region_candidate_list.clear()
+    for row in result:
+        var kind:=str(row.get("type_label",""))
+        var label:="%s%s　·　%s" % [row.get("name",""),("〔"+kind+"〕") if not kind.is_empty() else "",row.get("district","")]
+        _region_candidate_list.add_item(label)
+        _region_candidate_list.set_item_tooltip(_region_candidate_list.item_count-1,label)
+    _region_candidate_list.visible=not result.is_empty()
+    _region_use_button.visible=not result.is_empty()
+    _region_use_button.disabled=true
+    _region_preview_link.hide()
+    if result.is_empty():
+        region_job_message("没找到。可以加上城市或区名再查，也可手填坐标。",true)
+        return
+    var prefix:="已用本机搜索缓存。" if cached else ""
+    region_job_message(prefix+"请先选中正确的地区，再下载地图。")
+
+func _use_region_candidate(i:int) -> void:
+    if busy or i<0 or i>=_region_candidates.size(): return
+    var row:Dictionary=_region_candidates[i]
+    _region_candidate_list.select(i)
+    _region_focus={"osm_type":row.get("osm_type",""),"osm_id":row.get("osm_id","")}
+    _regions_name.text=str(row["area_name"])
+    _regions_lon.text=str(row["lon"])
+    _regions_lat.text=str(row["lat"])
+    _regions_radius.value=float(row["radius"])
+    _regions_radius.get_line_edit().text="%.1f"%_regions_radius.value
+    _set_region_download_disabled(false)
+    _region_selection.text="已选 %s · %s" % [row.get("name",""),row.get("district","")]
+    var detail:="按选中地点的地图边界自动定范围。" if row.get("extent")!=null else "地点没有边界，使用 1 公里。"
+    if row.get("limited",false): detail="地区较大，本次只下载中心附近；可搜索更小片区。"
+    region_job_message("下载半径 %.1f 公里。%s" % [float(row["radius"]),detail])
+
+
 var _regions_popup: ConfirmationDialog
+var _region_download_button: Button
 var _regions_name: LineEdit
 var _regions_lon: LineEdit
 var _regions_lat: LineEdit
@@ -1530,38 +1814,65 @@ const REGION_PRESETS := [
 func _build_region_downloader() -> void:
     _regions_popup=ConfirmationDialog.new()
     _regions_popup.title="下载地区地图 · 0 Key"
-    _regions_popup.min_size=Vector2i(540,365)
-    _regions_popup.get_ok_button().text="下载并保存"
-    _regions_popup.get_cancel_button().text="返回"
+    _regions_popup.min_size=Vector2i(650,510)
+    _regions_popup.get_ok_button().hide()
+    _regions_popup.get_cancel_button().hide()
     _regions_popup.dialog_close_on_escape=false
     _regions_popup.dialog_hide_on_ok=false
     _regions_popup.confirmed.connect(_submit_region_download)
     add_child(_regions_popup)
+    var scroll:=ScrollContainer.new()
+    scroll.custom_minimum_size=Vector2(618,470)
+    scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+    _regions_popup.add_child(scroll)
     var v:=VBoxContainer.new()
-    v.add_theme_constant_override("separation",10)
-    _regions_popup.add_child(v)
-    var intro:=_label("先下载路网和可用地表，再用 Tinyworlds 画图。",16,WHITE)
-    intro.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-    v.add_child(intro)
-    var privacy:=_label("只向地图与 ESA 地表服务请求所选范围，不上传日记。卫星地表不可用时仍能按 OSM 画图。",14,MUTED)
+    v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    v.add_theme_constant_override("separation",8)
+    scroll.add_child(v)
+    var heading:=HBoxContainer.new()
+    v.add_child(heading)
+    var intro:=_label("先搜索并确认地区，再下载地图。",16,WHITE)
+    intro.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    heading.add_child(intro)
+    _region_download_button=_button("下载并保存",true)
+    _region_download_button.pressed.connect(_submit_region_download)
+    heading.add_child(_region_download_button)
+    var back:=_button("返回")
+    back.pressed.connect(func():
+        if busy: cancel_requested.emit()
+        _regions_popup.hide())
+    heading.add_child(back)
+    var privacy:=_label("联网时只发搜索词和地图范围，不发日记。地图数据来自 OpenStreetMap，卫星地表来自 ESA。",13,MUTED)
     privacy.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(privacy)
+    _build_place_search(v)
+    var advanced:=_button("高级选项 · 手填坐标")
+    advanced.toggle_mode=true
+    v.add_child(advanced)
+    _region_manual=VBoxContainer.new()
+    v.add_child(_region_manual)
+    _region_manual.hide()
+    advanced.toggled.connect(func(enabled:bool):
+        _region_manual.visible=enabled
+        if not busy: _set_region_download_disabled(not enabled and _region_focus.is_empty())
+        pass)
     if not _no_presets:
         var quick:=OptionButton.new()
         quick.add_item("选择公开景点示例 / 自填坐标")
         for vinfo in REGION_PRESETS: quick.add_item(vinfo[0])
         quick.item_selected.connect(func(i:int):
             if i>0:
+                _region_focus={}
                 _regions_name.text=REGION_PRESETS[i-1][0]
                 _regions_lon.text=str(REGION_PRESETS[i-1][1])
                 _regions_lat.text=str(REGION_PRESETS[i-1][2]))
-        v.add_child(quick)
+        _region_manual.add_child(quick)
     _regions_name=LineEdit.new()
     _regions_name.placeholder_text="给这片地图起个名字" if _no_presets else "本地名称，例如 南京夫子庙"
     _regions_name.max_length=22
-    v.add_child(_regions_name)
+    _region_manual.add_child(_regions_name)
     var coords:=HBoxContainer.new()
-    v.add_child(coords)
+    _region_manual.add_child(coords)
     _regions_lon=LineEdit.new()
     _regions_lon.size_flags_horizontal=Control.SIZE_EXPAND_FILL
     _regions_lon.placeholder_text="WGS84 经度"
@@ -1578,7 +1889,7 @@ func _build_region_downloader() -> void:
     _regions_radius.step=.1
     _regions_radius.value=1
     r.add_child(_regions_radius)
-    v.add_child(r)
+    _region_manual.add_child(r)
     var source:=_label("数据：© OpenStreetMap contributors / ODbL，按当前地图标注。",13,MUTED)
     source.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(source)
@@ -1591,8 +1902,9 @@ func _build_region_downloader() -> void:
 func _open_region_downloader() -> void:
     if busy:return
     _regions_status.text=""
-    _regions_popup.get_ok_button().disabled=false
-    _regions_popup.popup_centered(Vector2i(560,374))
+    _set_region_download_disabled(_region_focus.is_empty() and not _region_manual.visible)
+    _regions_popup.popup_centered(Vector2i(650,515))
+    _region_search_query.grab_focus()
 
 func _submit_region_download() -> void:
     var x:=_regions_lon.text.strip_edges()
@@ -1601,15 +1913,19 @@ func _submit_region_download() -> void:
     if not x.is_valid_float() or not y.is_valid_float() or _regions_name.text.strip_edges().length()<2:
         region_job_message("请填地区名和有效的 WGS84 经度、纬度。",true)
         return
-    _regions_radius.apply()
-    _regions_popup.get_ok_button().disabled=true
-    regional_download_requested.emit({"area_name":_regions_name.text,"lon":x.to_float(),"lat":y.to_float(),"radius":_regions_radius.value,"prefer_direct_osm":_no_presets})
+    if _region_manual.visible: _regions_radius.apply()
+    _set_region_download_disabled(true)
+    regional_download_requested.emit({"area_name":_regions_name.text,"lon":x.to_float(),"lat":y.to_float(),"radius":_regions_radius.value,"prefer_direct_osm":_no_presets,"place_focus":_region_focus})
 
-func region_job_message(message:String,error:bool) -> void:
+func _set_region_download_disabled(disabled:bool) -> void:
+    _region_download_button.disabled=disabled
+    _regions_popup.get_ok_button().disabled=disabled
+
+func region_job_message(message:String,error:bool=false) -> void:
     if not is_instance_valid(_regions_status): return
     _regions_status.text=message
     _regions_status.add_theme_color_override("font_color",ERROR if error else MUTED)
-    if error:_regions_popup.get_ok_button().disabled=false
+    if error:_set_region_download_disabled(_region_focus.is_empty() and not _region_manual.visible)
 
 func install_region_result(entry:Dictionary,cached:bool,landcover:String="osm") -> void:
     _regions_popup.hide()

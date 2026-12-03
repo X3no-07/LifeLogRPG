@@ -4,7 +4,7 @@ const ReplayHistory := preload("res://scripts/replay_history.gd")
 const ReplayScene := preload("res://scenes/diary_replay.tscn")
 const START_WORKER := "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('baker.launcher_worker',run_name='__main__',alter_sys=True)"
 const BAKE_TIMEOUT_SECONDS := 180
-const BAKE_STAGES := {"download_landcover":"下载同一区域的 ESA 卫星地表","download":"下载所选地区路网和地图数据","download_backup":"主地图源不可用，正在尝试备用源","validate_download":"验证数据与统计图层","save_region":"保存离线地图包","map":"在离线地图里找景点、计算路线", "render":"绘制斜视像素地图"}
+const BAKE_STAGES := {"place_lookup":"在线搜索地点","local_places":"读取本机地图地点","download_landcover":"下载同一区域的 ESA 卫星地表","download":"下载所选地区路网和地图数据","download_backup":"主地图源不可用，正在尝试备用源","validate_download":"验证数据与统计图层","save_region":"保存离线地图包","map":"在离线地图里找景点、计算路线", "render":"绘制斜视像素地图"}
 var _replay_scene: Node
 var _job_dir := ""
 var _worker_pid := -1
@@ -28,6 +28,8 @@ func _ready() -> void:
     search_requested.connect(_search)
     review_approved.connect(_confirmed)
     regional_download_requested.connect(func(data:Dictionary): _run_job("download_pack",data))
+    region_search_requested.connect(func(query:String): _run_job("place_lookup",{"query":query}))
+    local_places_requested.connect(func(label:String): _run_job("local_places",{"city":label}))
     pin_map_requested.connect(_make_pin_map)
     pin_added.connect(_accept_pin)
     if FileAccess.file_exists(PINS_PATH):
@@ -74,7 +76,7 @@ func _preview(input:String,duration:float,city_name:String) -> void:
     _route_city=city_name
     _duration=duration
     _temporary_pins.clear()
-    _run_job("preview")
+    _run_job("preview",{"suggested_stops":preselected_local_route()})
 
 func _search(query:String) -> void:
     _run_job("search",{"query":query})
@@ -137,12 +139,16 @@ func _accept_pin(point:Dictionary,remember:bool) -> void:
         review_status("已加入本次路线，未保存为常用地点。")
 
 func _job_status(message:String,error:bool=false) -> void:
-    if _op=="download_pack" and _regions_popup.visible: region_job_message(message,error)
+    if _op in ["download_pack","place_lookup"] and _regions_popup.visible: region_job_message(message,error)
+    elif _op=="local_places":
+        if error: _local_places_state.text="本机地图仍可使用；暂时无法显示常用地点。"
+        return
     elif review.visible: review_status(message,error)
     else: show_status(message,error)
 
 func _run_job(op:String, extra:Dictionary={}) -> void:
     if _worker_pid != -1: return
+    _op=op
     var worker_root:=OS.get_executable_path().get_base_dir().path_join("runtime")
     var python:=worker_root.path_join("python/pythonw.exe")
     if OS.has_feature("editor") or OS.get_name()=="Linux":
@@ -169,7 +175,7 @@ func _run_job(op:String, extra:Dictionary={}) -> void:
         return
     var payload:Dictionary={"region_cache":ProjectSettings.globalize_path("user://map-packs"),"action":op,"duration":_duration,"output_dir":output_dir,"city":_route_city}
     if op in ["preview","bake"]: payload["input"]=_draft
-    if op!="pin_map": payload["pins"]=_pins_for_city()
+    if op not in ["pin_map","local_places","place_lookup","download_pack"]: payload["pins"]=_pins_for_city()
     payload.merge(extra,true)
     request.store_string(JSON.stringify(payload))
     request.close()
@@ -184,7 +190,7 @@ func _run_job(op:String, extra:Dictionary={}) -> void:
     set_busy(true)
     _worker_started_msec = Time.get_ticks_msec()
     _elapsed_seconds = 0
-    _stage_label = "读取本地地图" if op!="bake" else "计算已确认路线"
+    _stage_label = BAKE_STAGES.get(op,"读取本地地图" if op!="bake" else "计算已确认路线")
     _job_status("%s · 已用 0 秒" % _stage_label)
     _worker_timer.start()
 
@@ -254,6 +260,12 @@ func _finish_worker(result: Variant) -> void:
 
     if _op=="download_pack":
         install_region_result(result.get("entry",{}),bool(result.get("cached",false)),str(result.get("landcover","osm")))
+        return
+    if _op=="place_lookup":
+        show_region_candidates(result.get("candidates",[]),bool(result.get("cached",false)))
+        return
+    if _op=="local_places":
+        show_local_places(result.get("city",""),result.get("places",[]),bool(result.get("bounded",false)))
         return
     if _op=="preview":
         show_status("")

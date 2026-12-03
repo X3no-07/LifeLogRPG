@@ -10,6 +10,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from .regional_heights import illustrative_height
 from .westlake_art import Frame, WIDTH, HEIGHT, _map_point
 
 
@@ -23,11 +24,27 @@ def _positive(v, maximum=400):
     return None
 
 
+def _osm_metres(value, maximum=400):
+    """Read OSM metre values and explicit ft/in values, not ambiguous strings."""
+    import re
+    raw=str(value or "").strip().lower()
+    metres=_positive(raw,maximum)
+    if metres is not None:
+        return metres
+    feet=re.fullmatch(r"(\d+(?:\.\d+)?)\s*(?:ft|feet)",raw)
+    imperial=re.fullmatch(r"""(\d+)'\s*(\d{1,2})?"?""",raw)
+    if feet:
+        return _positive(float(feet.group(1))*.3048,maximum)
+    if imperial and int(imperial.group(2) or 0)<12:
+        return _positive(float(imperial.group(1))*.3048+float(imperial.group(2) or 0)*.0254,maximum)
+    return None
+
+
 def _props(obj):
     return {t.get("k"):t.get("v","") for t in obj.findall("tag")}
 
 
-def local_features(osm, xml=None):
+def local_features(osm, xml=None, *, infer_missing_heights=False):
     green,water,roads,buildings=[],[],[],[]
     for f in osm.get("green",[])+osm.get("ground",[]):
         if len(f["nodes"])>=3:green.append({"nodes":f["nodes"],"kind":f.get("kind","park")})
@@ -42,15 +59,39 @@ def local_features(osm, xml=None):
                       "bridge":tags.get("bridge") not in (None,"no"),"width":_positive(tags.get("width"),60)})
     for f in osm.get("buildings",[]):
         pts=f.get("nodes") or []
-        if len(pts)<4 or pts[0]!=pts[-1] or f.get("part"):continue
+        if len(pts)<4 or pts[0]!=pts[-1]:continue
         tags=f.get("tags") or {}
-        recorded_height = _positive(tags.get("height"))
+        part=bool(f.get("part"))
+        recorded_height = _osm_metres(tags.get("height"))
         recorded_floors = _positive(tags.get("building:levels"), 100)
+        # Do not extrude every mapped sub-wing: only 3D parts with evidence.
+        if part and (not infer_missing_heights or not (recorded_height or recorded_floors)):
+            continue
+        base = (_osm_metres(tags.get("min_height")) or
+                (_positive(tags.get("building:min_level"),99) or 0)*3.3) if part else 0
+        top = recorded_height or ((recorded_floors*3.3+1) if recorded_floors else None)
+        if part and top is not None and base>=top:
+            continue
+        supplement_height = _positive(f.get("height_m"))
+        supplement_floors = (_positive(f.get("levels"), 100)
+                              if f.get("floors_known") else None)
+        height, floors, basis = None, None, "default"
+        if recorded_height:
+            height, basis = recorded_height, "osm_height"
+        elif recorded_floors:
+            floors, basis = recorded_floors, "osm_levels"
+        elif supplement_height:
+            height, basis = supplement_height, "supplement"
+        elif supplement_floors:
+            floors, basis = supplement_floors, "supplement"
+        elif infer_missing_heights:
+            height = illustrative_height(f)
+            if height is not None:
+                basis = "illustrative"
         buildings.append({"nodes":pts,"kind":tags.get("building:use") or tags.get("building") or f.get("class"),
-           "height":recorded_height or (None if recorded_floors else _positive(f.get("height_m"))),
-           "floors":recorded_floors or (_positive(f.get("levels"),100) if f.get("source") == "Overture" and f.get("floors_known") else None),
+           "height":height, "floors":floors, "height_basis":basis, "base":base, "part":part,
            "roof_shape":tags.get("roof:shape"),
-           "roof_height":_positive(tags.get("roof:height")),"facade_color":tags.get("building:colour"),
+           "roof_height":_osm_metres(tags.get("roof:height")),"facade_color":tags.get("building:colour"),
            "facade_material":tags.get("building:material"),"roof_color":tags.get("roof:colour")})
     trees=[]
     if xml:
@@ -108,7 +149,8 @@ def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,
     if not all(w-.0002<=x<=e+.0002 and s-.0002<=y<=n+.0002 for x,y in route):
         raise ValueError("路线出了已下载范围，请调整路线或另下载附近地区。")
     xml=_read_osm(Path(entry["map_path"]))
-    features=local_features(osm,xml)
+    use_height_estimates = str(entry.get("id", "")).startswith("pack-") and not showcase_baseline
+    features=local_features(osm,xml,infer_missing_heights=use_height_estimates)
     try:
         extra_surface=load_surface(entry)
     except (OSError,ValueError,TypeError,KeyError):

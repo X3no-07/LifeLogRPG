@@ -12,14 +12,17 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
         from .regional_showcase import prepared_frame, has_satellite_layer
         frame=None if buffer_m else prepared_frame(route,downloaded_region)
         prepared=frame is not None
+        height_counts=None
         if not prepared:
-            frame=make_frame(route,osm,downloaded_region,buffer_m,use_prepared=False)
+            frame, meta = make_frame(route,osm,downloaded_region,buffer_m,use_prepared=False,return_meta=True)
+            height_counts=meta.get("height_counts")
         source="tinyworlds-jining-showcase" if prepared else "tinyworlds-downloaded-original"
         surface_profile=("jining-showcase" if downloaded_region.get("id")=="jining-schools" else
                          ("regional-esa" if has_satellite_layer(downloaded_region) else "regional-osm"))
         return _write_map(plan,osm,duration,city,path,route,frame.project,frame.ground,frame.foreground,
             building_release,events,locked_events,art_source=source,
-            vertical_pixels_per_metre=frame.vertical_pixels_per_metre,surface_profile=surface_profile)
+            vertical_pixels_per_metre=frame.vertical_pixels_per_metre,surface_profile=surface_profile,
+            height_counts=height_counts)
     if not buffer_m:
         from .westlake_art import open_frame, open_region_frame
         frame = open_frame(route) if city == "杭州" else None
@@ -154,7 +157,7 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
 
 
 def _write_map(plan,osm,duration,city,path,route,project,base,front,
-               building_release,events,locked_events,art_source="procedural",vertical_pixels_per_metre=0.0,surface_profile=""):
+               building_release,events,locked_events,art_source="procedural",vertical_pixels_per_metre=0.0,surface_profile="",height_counts=None):
     final=base.copy()
     if art_source == "procedural":
         final.paste(front,mask=front.getchannel("A"))
@@ -175,4 +178,6 @@ def _write_map(plan,osm,duration,city,path,route,project,base,front,
           next(p for p in plan["waypoints"] if p["osm_node"]==s["route_node"] and abs(p["m"]-s["arrival_m"])<.01)["lat"]))] for s in plan["stops"]])
     if events:
         payload["events"]=intervals
+    if height_counts is not None:
+        payload["height_counts"]=height_counts
     path.write_text(json.dumps(payload,ensure_ascii=False,separators=(",",":")),encoding="utf-8")

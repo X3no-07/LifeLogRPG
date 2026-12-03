@@ -40,6 +40,7 @@ var city_name: String
 var building_release: String
 var art_source: String
 var height_layer: String
+var height_summary := ""
 var showcase_style := false
 var surface_profile := ""
 var meters: int
@@ -105,6 +106,11 @@ func _load_route() -> void:
     building_release=str(payload.get("building_release",""))
     art_source=str(payload.get("art_source",""))
     height_layer=str(payload.get("height_layer",""))
+    var height_counts:Variant=payload.get("height_counts")
+    if height_counts is Dictionary:
+        var tagged:=int(height_counts.get("osm_height",0))+int(height_counts.get("osm_levels",0))
+        var missing:=int(height_counts.get("illustrative",0))+int(height_counts.get("default",0))
+        height_summary="高度/层数标注 %d · 缺失 %d（示意）" % [tagged,missing]
     surface_profile=str(payload.get("surface_profile",""))
     showcase_style=surface_profile in ["jining-showcase","regional-esa","regional-osm"]
     meters=int(payload["meters"])
@@ -346,6 +352,7 @@ func _draw() -> void:
         var src:="OSM"
         if not building_release.is_empty(): src+=" · Overture"
         if not height_layer.is_empty(): src+=" · CNBH-10m"
+        if not height_summary.is_empty(): src+=" · "+height_summary
         draw_string(font,Vector2(45,105),src,HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("#aec2c5"))
         return
     draw_style_box(_pill(Color("#11242d")),Rect2(24,695,1232,71))
@@ -361,6 +368,7 @@ func _draw() -> void:
     elif surface_profile=="regional-osm":
         attribution += " · 仅 OSM 地表 · Tinyworlds"
     elif art_source.begins_with("tinyworlds-"): attribution += " · Tinyworlds 原画"
+    if not height_summary.is_empty(): attribution += " · "+height_summary
     draw_string(font,Vector2(316,751),attribution,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#aec2c5"))
 
 func _pill(color:Color) -> StyleBoxFlat:

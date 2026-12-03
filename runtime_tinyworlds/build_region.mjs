@@ -51,6 +51,7 @@ if(composed){
 const sink=new PolySink(), vol=new PolySink(), lines=new LineSink(), groundKinds=[];
 const bArrays={base:[],top:[],roofH:[],roofShape:[],wall:[],roof:[],glass:[],pattern:[],flags:[],seed:[],ridge:[],center:[],area:[]};
 const pt=(p)=>proj.toMap(...p);
+const heightCounts={osm_height:0,osm_levels:0,supplement:0,illustrative:0,default:0,mapped_parts:0};
 function addPoly(holder,rings) {
   const valid=rings.filter(p=>Array.isArray(p)&&p.length>=3);
   if(!valid.length)return false;
@@ -116,14 +117,17 @@ for(const f of job.buildings) {
   const tuned = (showcase || regional) && cls===null;
   const wallIndex=hashString(String(Math.floor(cx/91))+":"+String(Math.floor(cy/47))) % streetWalls.length;
   const h=Math.min(350,f.height || (f.floors ? 3.3*f.floors+1 : area<42 ? 3.0 : 6+rand(seed,9)*5));
-  const style=chooseStyle({seed,area,cls,subtype:null,height:h,base:0,
+  const base=Math.max(0,Math.min(h-0.5,f.base || 0));
+  const style=chooseStyle({seed,area,cls,subtype:null,height:h,base,
     roofShape:f.roof_shape??null,roofHeight:f.roof_height??null,
     facadeColor:f.facade_color??(tuned?streetWalls[wallIndex]:null),
     facadeMaterial:f.facade_material??null,
     roofColor:f.roof_color??(tuned?streetRoofs[seed%streetRoofs.length]:null)},OHIO_RIVER);
   if(!addPoly(vol,[ps,...(f.holes??[])]))continue;
-  const roofH=Math.max(0,Math.min(style.roofH??0,h-1));
-  bArrays.base.push(0);
+  heightCounts[Object.hasOwn(heightCounts,f.height_basis)?f.height_basis:"default"]++;
+  if(f.part)heightCounts.mapped_parts++;
+  const roofH=Math.max(0,Math.min(style.roofH??0,h-base-.5));
+  bArrays.base.push(proj.rise(base));
   bArrays.top.push(proj.rise(h-roofH));
   bArrays.roofH.push(proj.rise(roofH));
   for(const n of ["roofShape","wall","roof","glass","pattern"]) bArrays[n].push(style[n]);
@@ -164,5 +168,5 @@ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
 if(visible<2000)throw Error("No useful Tinyworlds pixels");
 fs.writeFileSync(path.join(out,"ground.rgba"),Buffer.from(ground.buffer));
 fs.writeFileSync(path.join(out,"front.rgba"),Buffer.from(front.buffer));
-fs.writeFileSync(path.join(out,"scene.json"),JSON.stringify({geo,rect,buildings:scene.vol.count,
+fs.writeFileSync(path.join(out,"scene.json"),JSON.stringify({geo,rect,buildings:scene.vol.count,height_counts:heightCounts,
  pipeline:"Tinyworlds ChunkRenderer / upstream 0d48a72688875b9642dca48ea63405f0704e40de"}));

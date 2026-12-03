@@ -38,6 +38,7 @@ def augment(osm, city, data_dir, *, map_path=None):
                 record["height_m"]=att["height_m"]
             if att.get("levels"):
                 record["levels"]=att["levels"]
+                record["floors_known"]=True
             record["height_source"]=att.get("height_source","Overture")
             buildings.append(record)
         for record in data["additions"]:
