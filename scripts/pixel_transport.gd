@@ -27,20 +27,55 @@ static var _riders: Dictionary
 
 
 static func person(speaker: String, direction := "down") -> Texture2D:
+    var facing := direction if direction in Walker.DIRECTIONS else "down"
+    return person_frames(speaker).get_frame_texture("idle_"+facing,0)
+
+
+static func person_frames(speaker: String) -> SpriteFrames:
     var family := 0
     for i in speaker.length():
         family = (family*31+speaker.unicode_at(i))%1009
     family%=PEOPLE.size()
-    var prop: Dictionary=PEOPLE[family]
-    var key := Vector2i(family,maxi(0,Walker.DIRECTIONS.find(direction)))
-    if not _people.has(key):
-        var im := Walker.avatar_idle_image(prop,direction)
-        if prop.get("prop")=="bag":
-            _bag(im,direction)
-        if prop.get("prop")=="cap":
-            _cap(im,direction)
-        _people[key]=ImageTexture.create_from_image(im)
-    return _people[key]
+    if not _people.has(family):
+        var profile: Dictionary=PEOPLE[family]
+        var atlas:=Walker.avatar_atlas(profile)
+        if atlas!=null and profile.has("prop"):
+            _decorate_walk_atlas(atlas,profile["prop"])
+        _people[family]=Walker.frames_from_avatar_atlas(atlas)
+    return _people[family]
+
+
+static func _decorate_walk_atlas(atlas: Image, prop: String) -> void:
+    # Generate just the prop layer. Anchor it to the head/shoulder in each pose,
+    # not to the top-left corner of the sprite, so it follows the atlas bob.
+    var size: Vector2i=Walker.FRAME_SIZE
+    for row in Walker.DIRECTIONS.size():
+        var direction: String=Walker.DIRECTIONS[row]
+        var idle:=atlas.get_region(Rect2i(Vector2i(0,row*size.y),size))
+        var anchor:=_head_anchor(idle)
+        var layer:=Image.create_empty(size.x,size.y,false,Image.FORMAT_RGBA8)
+        if prop=="bag":
+            _bag(layer,direction)
+        elif prop=="cap":
+            _cap(layer,direction)
+        for column in range(3):
+            var cell:=Vector2i(column*size.x,row*size.y)
+            var shift:=_head_anchor(atlas.get_region(Rect2i(cell,size)))-anchor
+            var clipped:=Rect2i(shift,size).intersection(Rect2i(Vector2i.ZERO,size))
+            if clipped.has_area():
+                atlas.blend_rect(layer,Rect2i(clipped.position-shift,clipped.size),cell+clipped.position)
+
+
+static func _head_anchor(pose: Image) -> Vector2i:
+    var top:=pose.get_used_rect().position.y
+    var lo:=pose.get_width()
+    var hi:=-1
+    for y in range(top,mini(top+5,pose.get_height())):
+        for x in pose.get_width():
+            if pose.get_pixel(x,y).a>.5:
+                lo=mini(lo,x)
+                hi=maxi(hi,x)
+    return Vector2i(roundi((lo+hi)*.5),top)
 
 
 static func _bag(im: Image, direction: String) -> void:

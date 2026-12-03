@@ -108,11 +108,15 @@ func _update_walk_animation() -> void:
 
 
 static func build_avatar_frames(avatar: Dictionary) -> SpriteFrames:
+    return frames_from_avatar_atlas(avatar_atlas(avatar))
+
+
+static func frames_from_avatar_atlas(image: Image) -> SpriteFrames:
     var frames := SpriteFrames.new()
     frames.remove_animation("default")
-    var image := avatar_atlas(avatar)
     if image == null:
         return frames
+
     var atlas := ImageTexture.create_from_image(image)
     for direction_index in range(DIRECTIONS.size()):
         var direction: String = DIRECTIONS[direction_index]
