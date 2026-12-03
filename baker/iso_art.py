@@ -7,6 +7,13 @@ from baker.building_style import archetype
 W,H=800,489
 def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(),locked_events=False):
     route=[(p["lon"],p["lat"]) for p in plan["waypoints"]]
+    if city == "杭州" and not buffer_m:
+        from .westlake_art import open_frame
+        frame = open_frame(route)
+        if frame:
+            return _write_map(plan, osm, duration, city, path, route, frame.project,
+                frame.ground, frame.foreground, building_release, events, locked_events,
+                art_source="tinyworlds-westlake-original")
     lon,lat=route[0]
     cx=math.cos(math.radians(lat))*111195
     # For a pedestrian map use a 30-degree cartographic rotation and oblique elevation.
@@ -125,7 +132,15 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
             md.ellipse((a1-r,b1-sy,a1+r,b1+sy),fill=1)
         bg=Image.new("RGB",(W,H),"#24373a"); bg.paste(base,mask=mask); base=bg
         fg=Image.new("RGBA",(W,H)); fg.paste(front,mask=mask); front=fg
-    final=base.copy(); final.paste(front,mask=front.getchannel("A"))
+    return _write_map(plan, osm, duration, city, path, route, project, base, front,
+        building_release, events, locked_events)
+
+
+def _write_map(plan,osm,duration,city,path,route,project,base,front,
+               building_release,events,locked_events,art_source="procedural"):
+    final=base.copy()
+    if art_source == "procedural":
+        final.paste(front,mask=front.getchannel("A"))
     base.save(path.with_name("iso-ground.png"))
     front.save(path.with_name("iso-front.png"))
     final.save(path.with_name("iso-cover.png"))
@@ -136,7 +151,7 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
         points=[[*project(route[i]),t] for i,t in timed]
     else:
         points=[[*project((p["lon"],p["lat"])),p["m"]/divisor*duration] for p in plan["waypoints"]]
-    payload=dict(w=W,h=H,city=city,meters=plan["total_m"],duration=duration,building_release=building_release,height_layer=osm.get("height_layer",""),
+    payload=dict(w=base.width,h=base.height,city=city,art_source=art_source,meters=plan["total_m"],duration=duration,building_release=building_release,height_layer=osm.get("height_layer",""),
         points=points,
         stops=[[s["name"],*project((next(p for p in plan["waypoints"] if p["osm_node"]==s["route_node"] and abs(p["m"]-s["arrival_m"])<.01)["lon"],
           next(p for p in plan["waypoints"] if p["osm_node"]==s["route_node"] and abs(p["m"]-s["arrival_m"])<.01)["lat"]))] for s in plan["stops"]])

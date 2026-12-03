@@ -99,3 +99,9 @@ godot --path . --log=res://saved_logs/hangzhou_zero_key.json
 日记在站点后写「停留 5 分钟，说：“走，去逛逛。”」即可在回放里停下来，显示引号内原话后再继续走。停留时间按总回放时长压缩，不凭空生成对白。
 看地图时点击右上「镜头」或按 `C`，在当前段全景与局部跟随间切换，进度不变。公共交通过场不显示地图；后续地图段恢复所选镜头。
 输入界面右上「历史存档」可重播已经生成的本机记录，不需要再次烘焙。
+
+### 西湖原版像素美术
+
+便携版中的 `runtime/data/westlake_tinyworlds/` 来自杭州西湖原始演示的同一 Tinyworlds 场景、原画法与配色。生成日记时仍重新计算真实路线，并按路线从原版场景裁图，不复用原演示的路线或视频。只有整条路线和回放画框都落在美术包覆盖内时使用；超出范围或未安装美术包，仍由通用画法绘制。0 Key、停留、镜头、进度和本地历史不变。地图数据来源及许可见便携包中的说明。
+
+开发环境将美术包放在 `data/westlake_tinyworlds/`。原画导出入口为 `tools/export_westlake_art.mjs`：将它放在带有已编译 JS 与西湖 `scene-grid` 的 Tinyworlds pipeline 根目录，运行 `TINY_CITY=tinyhztest TINY_VIEW=grid node export_westlake_art.mjs <输出目录> <原演示路线JSON>`。原有日记约定和离线地图包的位置不变。

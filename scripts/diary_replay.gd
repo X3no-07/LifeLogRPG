@@ -6,7 +6,7 @@ const Timeline = preload("res://scripts/playback.gd")
 const CAP = Color("#101b26")
 const GOLD = Color("#ffe294")
 const ICE = Color("#b4fffb")
-const ZOOM = 1.6
+var _texture_scale := Vector2.ONE
 const VIEW = Rect2(0, 0, 1280, 782)
 const FOLLOW_ZOOM := 2.5
 var _event_hud: CanvasLayer
@@ -86,11 +86,12 @@ func _load_route() -> void:
     mask = _read_image(folder.path_join("iso-front.png"))
     foreground = ImageTexture.create_from_image(mask)
     base = ImageTexture.create_from_image(_read_image(folder.path_join("iso-ground.png")))
+    _texture_scale = VIEW.size / Vector2(base.get_size())
     points = payload["points"]
     named_stops = payload["stops"]
     _events=payload.get("events",[])
     for x in points:
-        screen_points.append(Vector2(x[0], x[1]) * ZOOM)
+        screen_points.append(Vector2(x[0], x[1]) * _texture_scale)
     _sample_hidden_dashes()
     playback.setup(duration, 0.25, 8.0, 1.0)
     playback.start()
@@ -102,7 +103,7 @@ func _load_route() -> void:
     _position_at(0.0)
 
 func _masked(p: Vector2) -> bool:
-    var g := Vector2i((p / ZOOM).floor())
+    var g := Vector2i((p / _texture_scale).floor())
     if g.x < 0 or g.y < 0 or g.x >= mask.get_width() or g.y >= mask.get_height():
         return false
     return mask.get_pixelv(g).a > 0.4
@@ -200,7 +201,7 @@ func _draw() -> void:
     draw_circle(screen_points[-1], 8.0, CAP)
     draw_circle(screen_points[-1], 4.6, GOLD)
     for item in named_stops:
-        var a := Vector2(float(item[1]), float(item[2])) * ZOOM
+        var a := Vector2(float(item[1]), float(item[2])) * _texture_scale
         var name: String = item[0]
         var label_size := font.get_string_size(name,HORIZONTAL_ALIGNMENT_LEFT,-1,18)
         draw_circle(a, 7.0, CAP)

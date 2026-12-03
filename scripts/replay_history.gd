@@ -40,7 +40,7 @@ static func _valid_events(data: Dictionary,duration:float) -> bool:
         if e["kind"]=="speech" and (not e.get("text") is String or e["text"].length()>600): return false
     return true
 
-static func _png_valid(folder:String,name:String,full:bool) -> bool:
+static func _png_valid(folder:String,name:String,full:bool,expected:Vector2i) -> bool:
     if not _is_local(folder,name): return false
     var f:=FileAccess.open(folder.path_join(name),FileAccess.READ)
     if f==null or f.get_length()<24 or f.get_length()>IMAGE_LIMIT: return false
@@ -48,7 +48,7 @@ static func _png_valid(folder:String,name:String,full:bool) -> bool:
     if header.slice(0,8).hex_encode()!=PNG_MAGIC or header.slice(12,16).get_string_from_ascii()!="IHDR": return false
     var w:=(int(header[16])<<24)|(int(header[17])<<16)|(int(header[18])<<8)|int(header[19])
     var h:=(int(header[20])<<24)|(int(header[21])<<16)|(int(header[22])<<8)|int(header[23])
-    if w!=800 or h!=489: return false
+    if Vector2i(w,h)!=expected: return false
     if not full: return true
     f.seek(0)
     var image:=Image.new()
@@ -75,7 +75,11 @@ static func _valid_iso(data:Dictionary,folder:String,full:bool,hold:bool=false) 
         a=t
     for s in stops:
         if not s is Array or s.size()<3 or not _name(s[0]) or not _number(s[1]) or not _number(s[2]): return false
-    return _png_valid(folder,"iso-ground.png",full) and _png_valid(folder,"iso-front.png",full)
+    var expected:=Vector2i(800,489)
+    if data.get("art_source")=="tinyworlds-westlake-original":
+        if data["city"]!="杭州" or data.get("w")!=1440 or data.get("h")!=880: return false
+        expected=Vector2i(1440,880)
+    return _png_valid(folder,"iso-ground.png",full,expected) and _png_valid(folder,"iso-front.png",full,expected)
 
 static func _valid_travel(data:Dictionary,folder:String,full:bool) -> bool:
     if data.get("city") not in CITY_NAMES or not _number(data.get("duration")): return false
