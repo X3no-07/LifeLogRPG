@@ -34,7 +34,7 @@ const SKY := Color("#64B5FF")
 const BLUE := Color("#0A84FF")
 const ERROR := Color("#ffad9e")
 
-# 背景模式开关：dusk（默认黄昏）| night（深蓝夜底）| light（浅色）| realmap（真地图）| minimal（深色极简）
+# 背景模式开关：dusk（默认黄昏）| night（深蓝夜底）| light（浅色）| realmap（真地图）| minimal（深色极简）| sunny（晴）| rainy（雨）| cloudy（阴）| snowy（雪）
 # 出备选图时用环境变量 LIFELOG_BACKDROP 覆盖；不设就用下面这个默认值。
 const BACKDROP_MODE := "dusk"
 var _backdrop_mode := BACKDROP_MODE
@@ -127,7 +127,8 @@ func _apply_palette() -> void:
     var env_mode := OS.get_environment("LIFELOG_BACKDROP")
     if env_mode != "":
         _backdrop_mode = env_mode
-    if _backdrop_mode == "light":
+    # 亮底模式都走浅色调色板（深字 + 白玻璃），字在亮天上才看得清；雨是暗底，不用换。
+    if _backdrop_mode in ["light", "sunny", "cloudy", "snowy"]:
         NIGHT = Color("#F2F2F7")
         PANEL = Color("#FFFFFF")
         FIELD = Color("#E9E9EE")
@@ -542,6 +543,14 @@ func _draw_backdrop() -> void:
             _draw_backdrop_light(size_rect)
         "dusk":
             _draw_backdrop_dusk(size_rect)
+        "sunny":
+            _draw_backdrop_sunny(size_rect)
+        "rainy":
+            _draw_backdrop_rainy(size_rect)
+        "cloudy":
+            _draw_backdrop_cloudy(size_rect)
+        "snowy":
+            _draw_backdrop_snowy(size_rect)
         "realmap":
             _draw_backdrop_realmap(size_rect)
         "minimal":
@@ -645,6 +654,167 @@ func _draw_backdrop_minimal(size_rect: Rect2) -> void:
     while y < size_rect.size.y:
         _backdrop.draw_line(Vector2(0, y), Vector2(size_rect.size.x, y), Color(1, 1, 1, 0.03))
         y += step
+
+
+# 晴：明亮蓝天 + 阳光微光 + 几朵淡云；亮底，走浅色调色板。
+func _draw_backdrop_sunny(size_rect: Rect2) -> void:
+    var top := Color("#3E8FD0")
+    var mid := Color("#7FB8E4")
+    var low := Color("#BFE0F2")
+    var horizon := Color("#EAF6FC")
+    var bands := 48
+    for i in bands:
+        var t := float(i) / float(bands - 1)
+        var c: Color
+        if t < 0.5:
+            c = top.lerp(mid, t / 0.5)
+        elif t < 0.8:
+            c = mid.lerp(low, (t - 0.5) / 0.3)
+        else:
+            c = low.lerp(horizon, (t - 0.8) / 0.2)
+        _backdrop.draw_rect(Rect2(0, size_rect.size.y * t, size_rect.size.x, size_rect.size.y / bands + 1.0), c)
+    # 阳光：右上微光。
+    var sun := Vector2(size_rect.size.x * 0.82, size_rect.size.y * 0.14)
+    _backdrop.draw_circle(sun, 170, Color(1.0, 0.98, 0.85, 0.35))
+    _backdrop.draw_circle(sun, 80, Color(1.0, 0.99, 0.92, 0.5))
+    _backdrop.draw_circle(sun, 34, Color(1.0, 1.0, 0.98, 0.8))
+    # 几朵淡云。
+    var w := size_rect.size.x
+    var h := size_rect.size.y
+    var cloud_pos := [
+        Vector2(w * 0.18, h * 0.20),
+        Vector2(w * 0.24, h * 0.23),
+        Vector2(w * 0.55, h * 0.12),
+        Vector2(w * 0.60, h * 0.15),
+        Vector2(w * 0.38, h * 0.42),
+    ]
+    var cloud_r := [46.0, 34.0, 40.0, 28.0, 36.0]
+    for i in cloud_pos.size():
+        _backdrop.draw_circle(cloud_pos[i], cloud_r[i], Color(1, 1, 1, 0.55))
+    # 淡楼块。
+    for roof in [
+        Rect2(w * 0.06, h * 0.70, w * 0.10, h * 0.30),
+        Rect2(w * 0.20, h * 0.78, w * 0.08, h * 0.22),
+        Rect2(w * 0.84, h * 0.66, w * 0.09, h * 0.34),
+        Rect2(w * 0.68, h * 0.82, w * 0.11, h * 0.18),
+    ]:
+        _backdrop.draw_rect(roof, Color(0.45, 0.58, 0.68, 0.35))
+
+
+# 雨：灰蓝调 + 顶部乌云 + 斜雨丝；暗底，不换调色板。
+func _draw_backdrop_rainy(size_rect: Rect2) -> void:
+    var top := Color("#2E3D47")
+    var mid := Color("#46565F")
+    var low := Color("#5A6B74")
+    var bands := 48
+    for i in bands:
+        var t := float(i) / float(bands - 1)
+        var c: Color
+        if t < 0.5:
+            c = top.lerp(mid, t / 0.5)
+        else:
+            c = mid.lerp(low, (t - 0.5) / 0.5)
+        _backdrop.draw_rect(Rect2(0, size_rect.size.y * t, size_rect.size.x, size_rect.size.y / bands + 1.0), c)
+    # 顶部乌云。
+    var w := size_rect.size.x
+    var h := size_rect.size.y
+    var cloud_pos := [
+        Vector2(w * 0.12, h * 0.07),
+        Vector2(w * 0.20, h * 0.10),
+        Vector2(w * 0.48, h * 0.05),
+        Vector2(w * 0.56, h * 0.09),
+        Vector2(w * 0.82, h * 0.06),
+        Vector2(w * 0.90, h * 0.10),
+    ]
+    var cloud_r := [70.0, 56.0, 80.0, 62.0, 74.0, 58.0]
+    for i in cloud_pos.size():
+        _backdrop.draw_circle(cloud_pos[i], cloud_r[i], Color(0.16, 0.21, 0.26, 0.55))
+    # 斜雨丝（固定种子，位置稳定）。
+    var rng := RandomNumberGenerator.new()
+    rng.seed = 1103
+    for i in 90:
+        var x := rng.randf_range(0.0, size_rect.size.x)
+        var yy := rng.randf_range(0.0, size_rect.size.y)
+        _backdrop.draw_line(Vector2(x, yy), Vector2(x - 6.0, yy + 20.0), Color(0.85, 0.92, 1.0, 0.20), 1.5)
+    # 淡楼块（暗剪影）。
+    for roof in [
+        Rect2(w * 0.06, h * 0.70, w * 0.10, h * 0.30),
+        Rect2(w * 0.20, h * 0.78, w * 0.08, h * 0.22),
+        Rect2(w * 0.84, h * 0.66, w * 0.09, h * 0.34),
+        Rect2(w * 0.68, h * 0.82, w * 0.11, h * 0.18),
+    ]:
+        _backdrop.draw_rect(roof, Color(0.10, 0.14, 0.17, 0.7))
+
+
+# 阴：柔和灰白 + 大团淡云，没那么亮；亮底，走浅色调色板。
+func _draw_backdrop_cloudy(size_rect: Rect2) -> void:
+    var top := Color("#AEB8BE")
+    var mid := Color("#C3CBD0")
+    var low := Color("#DDE3E6")
+    var bands := 48
+    for i in bands:
+        var t := float(i) / float(bands - 1)
+        var c: Color
+        if t < 0.5:
+            c = top.lerp(mid, t / 0.5)
+        else:
+            c = mid.lerp(low, (t - 0.5) / 0.5)
+        _backdrop.draw_rect(Rect2(0, size_rect.size.y * t, size_rect.size.x, size_rect.size.y / bands + 1.0), c)
+    # 大团淡云：白 + 浅灰两层。
+    var w := size_rect.size.x
+    var h := size_rect.size.y
+    var cloud_pos := [
+        Vector2(w * 0.15, h * 0.16),
+        Vector2(w * 0.42, h * 0.10),
+        Vector2(w * 0.72, h * 0.18),
+        Vector2(w * 0.30, h * 0.40),
+        Vector2(w * 0.62, h * 0.44),
+    ]
+    var cloud_r := [72.0, 88.0, 78.0, 60.0, 66.0]
+    for i in cloud_pos.size():
+        _backdrop.draw_circle(cloud_pos[i], cloud_r[i], Color(1, 1, 1, 0.5))
+        _backdrop.draw_circle(cloud_pos[i] + Vector2(12, 8), cloud_r[i] * 0.7, Color(0.72, 0.77, 0.80, 0.35))
+    # 淡楼块。
+    for roof in [
+        Rect2(w * 0.06, h * 0.70, w * 0.10, h * 0.30),
+        Rect2(w * 0.20, h * 0.78, w * 0.08, h * 0.22),
+        Rect2(w * 0.84, h * 0.66, w * 0.09, h * 0.34),
+        Rect2(w * 0.68, h * 0.82, w * 0.11, h * 0.18),
+    ]:
+        _backdrop.draw_rect(roof, Color(0.55, 0.62, 0.66, 0.35))
+
+
+# 雪：冷白调 + 飘雪点；亮底，走浅色调色板。
+func _draw_backdrop_snowy(size_rect: Rect2) -> void:
+    var top := Color("#DCE8F0")
+    var mid := Color("#EAF1F6")
+    var low := Color("#F7FAFC")
+    var bands := 48
+    for i in bands:
+        var t := float(i) / float(bands - 1)
+        var c: Color
+        if t < 0.5:
+            c = top.lerp(mid, t / 0.5)
+        else:
+            c = mid.lerp(low, (t - 0.5) / 0.5)
+        _backdrop.draw_rect(Rect2(0, size_rect.size.y * t, size_rect.size.x, size_rect.size.y / bands + 1.0), c)
+    # 飘雪点（固定种子，位置稳定）。
+    var rng := RandomNumberGenerator.new()
+    rng.seed = 2204
+    for i in 130:
+        var p := Vector2(rng.randf_range(0.0, size_rect.size.x), rng.randf_range(0.0, size_rect.size.y))
+        var r := rng.randf_range(1.5, 3.5)
+        _backdrop.draw_circle(p, r, Color(1, 1, 1, rng.randf_range(0.5, 0.9)))
+    # 淡楼块（冷灰）。
+    var w := size_rect.size.x
+    var h := size_rect.size.y
+    for roof in [
+        Rect2(w * 0.06, h * 0.70, w * 0.10, h * 0.30),
+        Rect2(w * 0.20, h * 0.78, w * 0.08, h * 0.22),
+        Rect2(w * 0.84, h * 0.66, w * 0.09, h * 0.34),
+        Rect2(w * 0.68, h * 0.82, w * 0.11, h * 0.18),
+    ]:
+        _backdrop.draw_rect(roof, Color(0.62, 0.70, 0.76, 0.35))
 
 
 # 地图预览：透明底手绘（玻璃面板在后供底色），点阵 + 街道 + 楼块 + 蓝线。
