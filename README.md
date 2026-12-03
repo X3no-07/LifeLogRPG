@@ -134,3 +134,8 @@ python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json da
 可用 `tools/prepare_jining_showcase.py <runtime/data> <WorldCover局部分类GeoJSON>` 重建预绘资源。GeoJSON 由同范围 WorldCover WGS84 裁片经 `gdal_polygonize.py` 生成，字段为 `land_class`。只有路线一致才复用预绘图；不同路线可继续按相同地区图层渲染，路网和地点索引不读取美术图层。
 
 新版地区包默认用与济宁示例一致的街景画法：按 OSM 的绿地、校园和地块类型上色，保留细路线和固定字号的标注。下载同一区域时尝试读取 ESA WorldCover 2021 v200 的交叠分块（HTTP Range，下载上限 6 MiB；不是下载整块卫星 TIFF），只缓存小范围分类结果。没有卫星图层时保留 OSM 景物，不假造绿地；树木生成和缺失楼高的画法仍是示意。已经下载的地区可重选同一范围补地表，不会重下可用路网。西湖与济宁固定示例的预绘图不变。Overture 补楼与 CNBH 楼高不作为全国自动下载。
+
+### 崂山校区校内示例
+
+运行 `python tools/prepare_laoshan_example.py --data data`，然后在启动器中选择「海大崂山校区 · 校内示例」并填入地区示例。路线是第二食堂到崂山校区图书馆，首次验证为 982 米。Windows 便携包使用同一脚本，`--data` 指向便携包下的 `runtime/data`，不会改动其他地图。
+脚本只请求公开校园范围的 [OpenStreetMap](https://www.openstreetmap.org/copyright) 数据以及校园核心的 [ESA WorldCover 2021](https://zenodo.org/records/7254221) 地表分类，不要求 Key，不上传日记。下载完成后可离线生成；卫星图层不可用时使用 OSM 地表。开发时可传入 `--osm <校园原始 XML>` 和 `--no-satellite`。绿地中的单棵树、缺少标注的楼高及立面只是画法，不是实测位置或外观。
