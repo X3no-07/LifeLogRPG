@@ -29,8 +29,21 @@ def get_pin_map(city, cached, output_dir, request):
             root=_extract(db,*bounds)
         xml=ET.tostring(root,encoding="unicode")
     else:
-        bounds=WEST_LAKE_BBOX if city=="杭州" else BOUNDS_JINING
         xml=_read_osm(cached)
+        if city in ("杭州","济宁"):
+            bounds=WEST_LAKE_BBOX if city=="杭州" else BOUNDS_JINING
+        else:
+            root=ET.fromstring(xml)
+            limits=root.find("bounds")
+            if limits is not None:
+                bounds=tuple(float(limits.attrib[k]) for k in ("minlon","minlat","maxlon","maxlat"))
+            else:
+                nodes=[(float(n.attrib["lon"]),float(n.attrib["lat"])) for n in root.iter("node")]
+                if not nodes: raise ValueError("这片离线地图没有可选地点。")
+                xs,ys=zip(*nodes)
+                bounds=min(xs),min(ys),max(xs),max(ys)
+            if bounds[2]<=bounds[0] or bounds[3]<=bounds[1]:
+                raise ValueError("地区地图包的边界无效。")
     w,s,e,n=bounds
     data=parse_overpass(parse_osm_api_xml(xml))
     from .buildings_overlay import augment

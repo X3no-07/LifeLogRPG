@@ -59,3 +59,23 @@ def open_frame(route, folder=None):
         if ground.size != front.size or ground.size != (rect["w"], rect["h"]):
             raise ValueError("西湖原版美术包不完整，请重新解压试玩包。")
         return Frame(ground.crop(box), front.convert("RGBA").crop(box), project)
+
+
+def open_region_frame(route, root=None):
+    """Use the first installed atlas that contains the entire original-art view."""
+    if root is None:
+        root = Path(__file__).resolve().parent.parent / "data" / "tinyworlds_regions"
+    if not root.is_dir():
+        return None
+    import re
+    for folder in sorted(root.iterdir()):
+        if (not re.fullmatch(r"lifelog-[0-9a-f]{16}", folder.name)
+                or folder.is_symlink() or not folder.is_dir()):
+            continue
+        try:
+            frame = open_frame(route, folder)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if frame is not None:
+            return frame
+    return None

@@ -19,6 +19,7 @@ var travel_playing := false
 var duration: float
 var city_name: String
 var building_release: String
+var art_source: String
 var height_layer: String
 var meters: int
 var back_button: Button
@@ -81,6 +82,7 @@ func _load_route() -> void:
     duration=float(payload["duration"])
     city_name=payload["city"]
     building_release=str(payload.get("building_release",""))
+    art_source=str(payload.get("art_source",""))
     height_layer=str(payload.get("height_layer",""))
     meters=int(payload["meters"])
     mask = _read_image(folder.path_join("iso-front.png"))
@@ -236,8 +238,10 @@ func _draw() -> void:
     draw_style_box(_pill(Color("#11242d")),Rect2(24,695,1232,71))
     draw_string(font,Vector2(995,732),"%05.1f / %.1f 秒" % [playback.current_time,duration],HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color.WHITE)
     var attribution := "地图数据 © OpenStreetMap contributors · 离线生成"
-    if not building_release.is_empty(): attribution = "© OpenStreetMap contributors · Overture Maps Foundation"
+    if not building_release.is_empty() or art_source.begins_with("tinyworlds-"):
+        attribution = "© OpenStreetMap contributors · Overture Maps Foundation"
     if not height_layer.is_empty(): attribution += " · CNBH-10m 楼高估算"
+    if art_source.begins_with("tinyworlds-"): attribution += " · Tinyworlds 原画"
     draw_string(font,Vector2(316,751),attribution,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#aec2c5"))
 
 func _pill(color:Color) -> StyleBoxFlat:

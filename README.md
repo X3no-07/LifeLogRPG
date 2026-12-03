@@ -105,3 +105,15 @@ godot --path . --log=res://saved_logs/hangzhou_zero_key.json
 便携版中的 `runtime/data/westlake_tinyworlds/` 来自杭州西湖原始演示的同一 Tinyworlds 场景、原画法与配色。生成日记时仍重新计算真实路线，并按路线从原版场景裁图，不复用原演示的路线或视频。只有整条路线和回放画框都落在美术包覆盖内时使用；超出范围或未安装美术包，仍由通用画法绘制。0 Key、停留、镜头、进度和本地历史不变。地图数据来源及许可见便携包中的说明。
 
 开发环境将美术包放在 `data/westlake_tinyworlds/`。原画导出入口为 `tools/export_westlake_art.mjs`：将它放在带有已编译 JS 与西湖 `scene-grid` 的 Tinyworlds pipeline 根目录，运行 `TINY_CITY=tinyhztest TINY_VIEW=grid node export_westlake_art.mjs <输出目录> <原演示路线JSON>`。原有日记约定和离线地图包的位置不变。
+
+### 为其它地区制作同款 Tinyworlds 美术包
+
+应用可安装本地地区包，按真实路线自动裁取同一 Tinyworlds 渲染器的斜视像素地图。无需下载全国数据；每个包只覆盖一个可回放的局部范围。没有匹配原画的路线会继续使用通用底图，长距离路线要拆段。已做杭州西湖、济宁任城与西安钟鼓楼小范围试验，不等同于全国离线路网或地址库已部署。
+
+使用 Tinyworlds 上游提交 `0d48a72688875b9642dca48ea63405f0704e40de` 的 Node ≥22 pipeline。在 pipeline 的 `src/cities/` 加入 `tools/tinyworlds_regions/lifelog.ts`，在 `index.ts` 导入并把 `lifelog` 加入 `CITIES`。该适配器基于上游的 Philadelphia 配置，继承西湖演示的 0° 斜视、0.5 像素/投影米和同一画法。将 `export_region.mjs`、`local_parquet.mjs` 复制到 pipeline 根目录，分别命名为 `lifelog-region-export.mjs`、`lifelog-local-parquet.mjs`，安装上游依赖并运行 TypeScript 构建。然后运行：
+
+```
+python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json data/tinyworlds_regions
+```
+
+路线 JSON 需要有已计算好的 `waypoints`（WGS84 `lon`、`lat`）。默认仅向 Overture 请求该区域；本地有 OSM 快照时，加 `--osm REGION.osm.gz` 可改用本地数据（Python 需 Shapely，DuckDB 需已安装 spatial 扩展）。已有路网不因此改变。应用需要为新地区添加路径查询时，把快照放进 `data/regions/<id>.osm.gz`，在 `data/regions.json` 的 `regions` 数组增加 `{"city":"西安","id":"xian-bell","title":"西安钟鼓楼 · 测试区","example":"从西安钟楼步行到西安鼓楼。"}`。便携版对应目录是 `runtime/data/`。路径查询、生成与回放均可离线进行；**首次在线下载地图原始数据**不等于回放联网，且不需要 API Key。

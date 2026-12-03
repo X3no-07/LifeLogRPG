@@ -21,7 +21,7 @@ const OLD_MINT := Color("#97debd")
 const GOLD := Color("#f4d17d")
 const ERROR := Color("#ffad9e")
 const SHANGHAI := "下午先去豫园逛了逛，接着走到外滩看黄浦江，最后沿南京东路步行街走到了人民广场。"
-const JINING := "山东省济宁市任城区齐新花园小区到离这最近的万达广场。"
+const JINING := "从济宁测试点步行到济宁太白路万达广场。"
 const HANGZHOU := "下午先去雷峰塔，沿西湖边走到柳浪闻莺歇了一会儿，最后逛了钱王祠。"
 var diary: TextEdit
 var city: OptionButton
@@ -172,6 +172,7 @@ func _build_form() -> void:
     city.add_item("上海")
     city.add_item("杭州西湖")
     city.add_item("济宁任城 · 测试区")
+    _add_region_options(city)
     city.custom_minimum_size=Vector2(161,38)
     for state in ["normal","hover","pressed","disabled"]:
         city.add_theme_stylebox_override(state,_surface(FIELD,EDGE,6,Vector2(10,5)))
@@ -216,11 +217,46 @@ func _build_form() -> void:
     cancel.pressed.connect(func(): cancel_requested.emit())
     body.add_child(cancel)
 
+var _region_options: Array[Dictionary] = []
+
+func _add_region_options(menu: OptionButton) -> void:
+    var rt:=OS.get_executable_path().get_base_dir().path_join("runtime")
+    if OS.has_feature("editor") or OS.get_name()=="Linux":
+        var override_dir:=OS.get_environment("LIFELOG_DEMO_RUNTIME")
+        rt=override_dir if not override_dir.is_empty() else ProjectSettings.globalize_path("res://")
+    var data_dir:=rt.path_join("data")
+    var file:=FileAccess.open(data_dir.path_join("regions.json"),FileAccess.READ)
+    if file==null or file.get_length()>65536: return
+    var data:Variant=JSON.parse_string(file.get_as_text())
+    if not data is Dictionary or not data.get("regions") is Array: return
+    var used:=["上海","杭州","济宁"]
+    var valid_id:=RegEx.create_from_string("^[a-z][a-z0-9-]{0,38}$")
+    for entry in data["regions"]:
+        if not entry is Dictionary: continue
+        var key:Variant=entry.get("city")
+        var id:Variant=entry.get("id")
+        if not key is String or key.strip_edges().is_empty() or key.length()>24 or key in used: continue
+        if not id is String or valid_id.search(id)==null: continue
+        if not FileAccess.file_exists(data_dir.path_join("regions/"+id+".osm.gz")): continue
+        used.append(key)
+        _region_options.append(entry)
+        menu.add_item(str(entry.get("title",key)).substr(0,40))
+        if _region_options.size()>=100: break
+
+func _city_value(i:int) -> String:
+    if i<3: return ["上海","杭州","济宁"][maxi(i,0)]
+    return str(_region_options[i-3]["city"])
+
 func _switch_city(i:int) -> void:
     var old_example:=previous_example
-    previous_example=[SHANGHAI,HANGZHOU,JINING][i]
-    example_button.text=["填入上海示例","填入西湖示例","填入济宁原句"][i]
-    hint.text=["输入日记，识别地点并确认路线。无需 Key。","杭州仅覆盖西湖区域。输入日记后可确认路线，无需 Key。","济宁仅覆盖任城试验区域。地点以离线地图的标注为准。"][i]
+    if i<3:
+        previous_example=[SHANGHAI,HANGZHOU,JINING][i]
+        example_button.text=["填入上海示例","填入西湖示例","填入济宁步行示例"][i]
+        hint.text=["输入日记，识别地点并确认路线。无需 Key。","杭州仅覆盖西湖区域。输入日记后可确认路线，无需 Key。","济宁仅覆盖任城试验区域。地点以离线地图的标注为准。"][i]
+    else:
+        previous_example=str(_region_options[i-3].get("example","")).substr(0,600)
+        example_button.text="填入地区示例"
+        hint.text="使用已安装的地区地图包，识别地点和回放不需要 Key。"
     if diary.text==old_example:
         diary.text=previous_example
     _sync_submit()
@@ -236,7 +272,7 @@ func _submit() -> void:
         show_status("请输入一段 600 字以内的日记。",true)
         return
     duration.apply()
-    run_requested.emit(text,duration.value,["上海","杭州","济宁"][city.selected])
+    run_requested.emit(text,duration.value,_city_value(city.selected))
 
 func set_busy(b:bool) -> void:
     busy=b

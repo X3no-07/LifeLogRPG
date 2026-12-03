@@ -7,13 +7,17 @@ from baker.building_style import archetype
 W,H=800,489
 def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(),locked_events=False):
     route=[(p["lon"],p["lat"]) for p in plan["waypoints"]]
-    if city == "杭州" and not buffer_m:
-        from .westlake_art import open_frame
-        frame = open_frame(route)
+    if not buffer_m:
+        from .westlake_art import open_frame, open_region_frame
+        frame = open_frame(route) if city == "杭州" else None
+        source = "tinyworlds-westlake-original"
+        if not frame:
+            frame = open_region_frame(route)
+            source = "tinyworlds-regional-original"
         if frame:
             return _write_map(plan, osm, duration, city, path, route, frame.project,
                 frame.ground, frame.foreground, building_release, events, locked_events,
-                art_source="tinyworlds-westlake-original")
+                art_source=source)
     lon,lat=route[0]
     cx=math.cos(math.radians(lat))*111195
     # For a pedestrian map use a 30-degree cartographic rotation and oblique elevation.

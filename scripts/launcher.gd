@@ -90,6 +90,10 @@ func _make_pin_map(focus:Dictionary) -> void:
 func _pins_for_city() -> Array:
     var known:Variant=_saved_pins.get(_route_city,[])
     var merged:Array=known.duplicate(true) if known is Array else []
+    if _route_city=="济宁" and _draft.contains("济宁测试点") and not merged.any(func(p): return p.get("name","")=="济宁测试点"):
+        # Fixed public QA starting point, not a geocoded home address or a saved user pin.
+        merged.append({"name":"济宁测试点","kind":"pin","osm":"20261203001",
+            "lon":116.6099138,"lat":35.40826595,"category":"user_pin"})
     for temporary in _temporary_pins:
         merged=merged.filter(func(old): return old is Dictionary and old.get("name")!=temporary.get("name"))
         merged.append(temporary)

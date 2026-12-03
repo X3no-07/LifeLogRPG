@@ -30,9 +30,12 @@ def _read_request(path: Path) -> Dict[str, Any]:
 
 def _map_file(request):
     city = request.get("city")
-    if city not in ("上海", "杭州", "济宁"):
+    from .regional_map import map_file
+    if not isinstance(city,str) or not 1 <= len(city) <= 24:
         raise LauncherError("请选择已有离线地图的城市。")
-    cached=Path(__file__).resolve().parent.parent / "data" / {"上海":"shanghai.db","杭州":"westlake.osm.gz","济宁":"jining.osm.gz"}[city]
+    cached=map_file(Path(__file__).resolve().parent.parent / "data", city)
+    if cached is None:
+        raise LauncherError("请选择已有离线地图的城市。")
     if not cached.is_file():
         raise LauncherError(f"找不到{city}离线地图，请完整解压试玩包。")
     return cached
@@ -63,8 +66,6 @@ def _review(request):
 def _bake(request: Dict[str, Any], progress: Callable[[str], None]) -> Path:
     text, duration, output = request.get("input"), request.get("duration", 30), request.get("output_dir")
     city = request.get("city")
-    if city not in ("上海", "杭州", "济宁"):
-        raise LauncherError("请选择已有离线地图的城市。")
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 600:
         raise LauncherError("请写一段 600 字以内、含至少两个景点的日记。")
     if type(duration) not in (int, float) or not math.isfinite(duration) or not 5 <= duration <= 120:

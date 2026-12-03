@@ -7,7 +7,6 @@ const FILE_LIMIT := 2 * 1024 * 1024
 const IMAGE_LIMIT := 8 * 1024 * 1024
 const MAX_RESULTS := 100
 const MAX_SCAN := 500
-const CITY_NAMES := ["上海","杭州","济宁"]
 const MODES := ["walking","bicycling","driving","bus","subway","train"]
 const PNG_MAGIC := "89504e470d0a1a0a"
 
@@ -55,7 +54,7 @@ static func _png_valid(folder:String,name:String,full:bool,expected:Vector2i) ->
     return image.load_png_from_buffer(f.get_buffer(f.get_length()))==OK and image.get_width()==w and image.get_height()==h
 
 static func _valid_iso(data:Dictionary,folder:String,full:bool,hold:bool=false) -> bool:
-    if data.get("city") not in CITY_NAMES or not _number(data.get("duration")): return false
+    if not _name(data.get("city")) or data["city"].length()>24 or not _number(data.get("duration")): return false
     var duration:=float(data["duration"])
     # Multimodal stage durations can be shorter than the diary input minimum.
     if duration<=0 or duration>120.01 or not _valid_events(data,duration): return false
@@ -76,13 +75,14 @@ static func _valid_iso(data:Dictionary,folder:String,full:bool,hold:bool=false) 
     for s in stops:
         if not s is Array or s.size()<3 or not _name(s[0]) or not _number(s[1]) or not _number(s[2]): return false
     var expected:=Vector2i(800,489)
-    if data.get("art_source")=="tinyworlds-westlake-original":
-        if data["city"]!="杭州" or data.get("w")!=1440 or data.get("h")!=880: return false
+    if data.get("art_source") in ["tinyworlds-westlake-original","tinyworlds-regional-original"]:
+        if data.get("art_source")=="tinyworlds-westlake-original" and data["city"]!="杭州": return false
+        if data.get("w")!=1440 or data.get("h")!=880: return false
         expected=Vector2i(1440,880)
     return _png_valid(folder,"iso-ground.png",full,expected) and _png_valid(folder,"iso-front.png",full,expected)
 
 static func _valid_travel(data:Dictionary,folder:String,full:bool) -> bool:
-    if data.get("city") not in CITY_NAMES or not _number(data.get("duration")): return false
+    if not _name(data.get("city")) or data["city"].length()>24 or not _number(data.get("duration")): return false
     var duration:=float(data["duration"])
     if duration<5 or duration>120 or not _valid_events(data,duration): return false
     var legs: Variant=data.get("legs")
