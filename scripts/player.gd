@@ -9,11 +9,15 @@ const DIRECTIONS := ["down", "up", "left", "right"]
 const HAIR_VARIANTS := {"spike": 0, "bob": 1, "bald": 2}
 const SOURCE_SHIRTS := [[0x42a379, 0x369069], [0xc2504d, 0xa54240], [0xaaa8bd, 0x898ca6]]
 const SOURCE_PANTS := [[0xd6d4aa, 0xc5b993], [0xa09cca, 0x7a77a4], [0x60605a, 0x54544e]]
+const SOURCE_HAIR := [0xdc8652, 0xc57652, 0x8d5243]
 const SOURCE_SKIN := [0xffc999, 0xffc8a1, 0xf1b089, 0xe29779]
 const SHIRT_COLORS := {
     "red": [Color("#dc5055"), Color("#ad3847")],
     "blue": [Color("#507bc7"), Color("#345799")],
     "white": [Color("#eeeae4"), Color("#c7c0b6")],
+    "olive": [Color("#7caa72"), Color("#476c55")],
+    "plum": [Color("#a282ad"), Color("#6b527c")],
+    "ochre": [Color("#ce9560"), Color("#935e47")],
 }
 const PANTS_COLORS := {
     "blue": [Color("#4d617d"), Color("#34455e")],
@@ -106,19 +110,9 @@ func _update_walk_animation() -> void:
 static func build_avatar_frames(avatar: Dictionary) -> SpriteFrames:
     var frames := SpriteFrames.new()
     frames.remove_animation("default")
-    if _source_atlas == null:
-        _source_atlas = _load_walk_atlas()
-    if _source_atlas == null:
+    var image := avatar_atlas(avatar)
+    if image == null:
         return frames
-
-    var variant: int = HAIR_VARIANTS.get(avatar.get("hair", "spike"), 0)
-    var origin := Vector2i(0, variant * FRAME_SIZE.y * DIRECTIONS.size())
-    var size := Vector2i(FRAME_SIZE.x * 3, FRAME_SIZE.y * DIRECTIONS.size())
-    var image := _source_atlas.get_region(Rect2i(origin, size))
-    _recolor_avatar(image, variant, avatar)
-    if avatar.get("accessory") == "glasses":
-        _draw_glasses(image)
-
     var atlas := ImageTexture.create_from_image(image)
     for direction_index in range(DIRECTIONS.size()):
         var direction: String = DIRECTIONS[direction_index]
@@ -139,6 +133,32 @@ static func build_avatar_frames(avatar: Dictionary) -> SpriteFrames:
         for index in [0, 1, 0, 2]:
             frames.add_frame(walk, textures[index])
     return frames
+
+
+# The walking player, named NPCs and rider all take pixels from the same atlas.
+static func avatar_atlas(avatar: Dictionary) -> Image:
+    if _source_atlas == null:
+        _source_atlas = _load_walk_atlas()
+    if _source_atlas == null:
+        return null
+
+    var variant: int = HAIR_VARIANTS.get(avatar.get("hair", "spike"), 0)
+    var origin := Vector2i(0, variant * FRAME_SIZE.y * DIRECTIONS.size())
+    var size := Vector2i(FRAME_SIZE.x * 3, FRAME_SIZE.y * DIRECTIONS.size())
+    var image := _source_atlas.get_region(Rect2i(origin, size))
+    _recolor_avatar(image, variant, avatar)
+    if avatar.get("accessory") == "glasses":
+        _draw_glasses(image)
+
+    return image
+
+
+static func avatar_idle_image(avatar: Dictionary, direction: String) -> Image:
+    var atlas := avatar_atlas(avatar)
+    if atlas == null:
+        return null
+    var row := maxi(0, DIRECTIONS.find(direction))
+    return atlas.get_region(Rect2i(Vector2i(0, row * FRAME_SIZE.y), FRAME_SIZE))
 
 
 static func _load_walk_atlas() -> Image:
@@ -164,6 +184,10 @@ static func _recolor_avatar(image: Image, variant: int, avatar: Dictionary) -> v
     for index in range(2):
         replacements[SOURCE_SHIRTS[variant][index]] = shirt[index]
         replacements[SOURCE_PANTS[variant][index]] = pants[index]
+    var hair: Variant=avatar.get("hair_colors")
+    if hair is Array and hair.size()==SOURCE_HAIR.size():
+        for index in range(SOURCE_HAIR.size()):
+            replacements[SOURCE_HAIR[index]]=hair[index]
     for y in range(image.get_height()):
         for x in range(image.get_width()):
             var color := image.get_pixel(x, y)

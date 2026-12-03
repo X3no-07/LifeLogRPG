@@ -57,8 +57,8 @@ func _show(speaker: String) -> void:
     sprite.texture = Pixels.person(speaker)
     sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
     sprite.centered = false
-    sprite.scale = Vector2.ONE * s / 24.0
-    sprite.position = Vector2(s*.5,-s*.85)
+    sprite.scale = Vector2.ONE * s * 1.5 / 16.0
+    sprite.position = Vector2(s*.5,-s*1.5)
     npc.add_child(sprite)
     var name_label := Label.new()
     name_label.name = "NameTag"
@@ -67,7 +67,7 @@ func _show(speaker: String) -> void:
     name_label.add_theme_color_override("font_outline_color", Color.BLACK)
     name_label.add_theme_constant_override("outline_size", 3)
     name_label.add_theme_font_size_override("font_size", 11)
-    name_label.position = Vector2(s * 0.3, -s * 1.05)
+    name_label.position = Vector2(s * 0.3, -s * 1.8)
     name_label.size = Vector2(s * 1.6, 16)
     name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     npc.add_child(name_label)

@@ -322,7 +322,7 @@ func _draw() -> void:
     var east := _travel_heading.x>=0.0
     if travel_mode=="bicycling":
         var phase := int(floor(_scene_time*7.0))%2 if _travel_heading.length_squared()>.2 else 0
-        Pixels.paint(self,Pixels.BIKE[phase],marker+Vector2(0,3),vehicle_scale*1.12,east)
+        Pixels.paint(self,Pixels.rider(phase),marker+Vector2(0,2),vehicle_scale*WALK_FRAME_PX/float(Walker.FRAME_SIZE.x),east)
     elif travel_mode=="driving":
         Pixels.paint(self,Pixels.CAR,marker+Vector2(0,3),vehicle_scale*1.15,east)
     if _room_alpha>.001:
@@ -333,7 +333,8 @@ func _draw() -> void:
         var side:=1.0 if anchor.x<1190.0 else -1.0
         var gap:=maxf(13.0,40.0*vehicle_scale)
         var npc_at:=anchor+Vector2(gap*side,3)
-        Pixels.paint(self,Pixels.person(_npc_name),npc_at,vehicle_scale*1.34,side<0)
+        var direction := "left" if side>0 else "right"
+        Pixels.paint(self,Pixels.person(_npc_name,direction),npc_at,vehicle_scale*WALK_FRAME_PX/float(Walker.FRAME_SIZE.x))
     var headline:="万达大厅 · 室内示意" if _room_alpha>.52 else city_name+" · "+("像素回放" if stage_caption.is_empty() else stage_caption)
     var title_width:=font.get_string_size(headline,HORIZONTAL_ALIGNMENT_LEFT,-1,26).x
     draw_style_box(_pill(Color("#11242d")),Rect2(26,23,clampf(title_width+40,279,610),91))

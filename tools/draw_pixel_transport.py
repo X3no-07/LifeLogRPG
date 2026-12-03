@@ -44,41 +44,6 @@ def car():
     finish(im, "car")
 
 
-def bike(phase):
-    im, d = canvas(42, 36)
-    d.ellipse((2, 27, 39, 34), fill=(23,35,45,105))
-    for x in (9,32):
-        d.ellipse((x-7,18,x+7,32),fill=RUBBER)
-        d.ellipse((x-5,20,x+5,30),fill="#8aabab")
-        d.ellipse((x-4,21,x+4,29),fill=(0,0,0,0))
-        d.line([(x,21),(x,29)],fill="#5f7c80")
-        d.line([(x-4,25),(x+4,25)],fill="#5f7c80")
-        d.rectangle((x-1,24,x+1,26),fill="#d6e4cf")
-    edges=[[(9,25),(16,17),(21,26),(9,25)],[(16,17),(28,16),(21,26)],[(32,25),(28,16),(29,13)]]
-    for a in edges:
-        d.line(a,fill=INK,width=4)
-        d.line(a,fill="#f4c86d",width=2)
-    d.line([(26,13),(31,13),(32,15)],fill=INK,width=2)
-    d.line([(14,17),(19,17)],fill="#273943",width=2)
-    # Back foot and near leg alternate while the rider stays seated.
-    knee = (24,20 if phase else 22)
-    foot = (22,28 if phase else 24)
-    d.line([(17,15),(21,21),(23,25)],fill="#293e54",width=4)
-    d.line([(18,16),knee,foot],fill="#578294",width=4)
-    d.line([foot,(foot[0]+3,foot[1])],fill=INK,width=2)
-    d.polygon([(15,9),(21,8),(24,11),(21,17),(16,19),(13,16)],fill=INK)
-    d.polygon([(16,10),(21,9),(23,12),(20,16),(16,17),(14,15)],fill="#c36146")
-    d.polygon([(15,10),(18,10),(17,15),(14,16),(12,14)],fill="#e6a661")
-    d.line([(22,11),(25,13),(28,13)],fill="#ab513f",width=4)
-    d.point((29,13),fill="#edb18a")
-    d.ellipse((18,2,28,11),fill=INK)
-    d.polygon([(19,6),(27,6),(27,9),(25,11),(21,10),(20,8)],fill="#efb285")
-    d.polygon([(18,6),(19,3),(21,2),(26,2),(28,4),(29,6)],fill="#f4c45d")
-    d.line([(19,6),(29,6)],fill="#764b3f",width=1)
-    d.line([(22,3),(25,3)],fill="#fff09a")
-    finish(im, f"bike{phase}")
-
-
 def transit(kind, main, dark, stripe):
     im,d=canvas(96,48)
     d.ellipse((2,36,94,46),fill=(8,16,22,120))
@@ -119,58 +84,9 @@ def transit(kind, main, dark, stripe):
     finish(im,kind)
 
 
-def npc(kind, coat, shade, hair, skin):
-    im,d=canvas(22,32)
-    d.ellipse((3,27,20,31),fill=(26,38,40,94))
-    d.polygon([(6,11),(15,11),(19,16),(17,23),(15,25),(15,28),(11,28),(10,24),(9,28),(5,28),(5,22),(3,20),(3,16)],fill=INK)
-    d.rectangle((6,22,9,26),fill="#4a6579")
-    d.rectangle((11,22,14,26),fill="#405866")
-    d.rectangle((5,27,9,28),fill=RUBBER)
-    d.rectangle((11,27,15,28),fill=RUBBER)
-    d.polygon([(6,12),(15,12),(17,16),(16,21),(6,22),(4,18)],fill=coat)
-    d.rectangle((13,14,15,21),fill=shade)
-    d.rectangle((4,19,5,21),fill=skin)
-    d.rectangle((17,18,18,20),fill=skin)
-    if kind=="backpack":
-        d.rounded_rectangle((13,12,20,21),radius=2,fill="#674e3f",outline=INK)
-        d.rectangle((14,14,18,18),fill="#cfa870")
-        d.line([(7,13),(7,18)],fill="#e2be88",width=2)
-    if kind=="coat":
-        d.polygon([(6,14),(14,14),(17,24),(13,25),(5,24)],fill=coat)
-        d.line([(11,15),(11,23)],fill=shade)
-    d.rounded_rectangle((5,2,16,13),radius=3,fill=INK)
-    d.rounded_rectangle((6,3,15,12),radius=2,fill=hair)
-    d.rectangle((7,6,14,11),fill=skin)
-    d.rectangle((8,7,9,8),fill="#293a45")
-    d.rectangle((12,7,13,8),fill="#293a45")
-    d.rectangle((8,10,13,11),fill="#d5886e")
-    d.line([(7,5),(13,5)],fill=hair,width=2)
-    if kind=="beret":
-        d.polygon([(4,5),(6,2),(9,1),(15,2),(17,4),(16,6),(4,6)],fill=INK)
-        d.line([(6,4),(15,4)],fill="#c27c55",width=2)
-        d.rectangle((10,12,14,14),fill="#f3c068")
-        d.rectangle((12,14,14,18),fill="#db9556")
-    if kind=="coat":
-        d.line([(6,5),(6,14),(8,15)],fill=hair,width=3)
-        d.line([(15,5),(15,13),(16,14)],fill=hair,width=3)
-        d.point((13,5),fill="#e9b5a5")
-    if kind=="hoodie":
-        d.arc((4,1,17,14),182,355,fill="#94bb7f",width=2)
-        d.line([(5,10),(7,13),(14,13),(16,10)],fill=coat,width=2)
-        d.rectangle((8,17,13,19),fill="#98b67b")
-        d.point((9,15),fill="#d8dfb4")
-        d.point((12,15),fill="#d8dfb4")
-    finish(im,"npc_"+kind)
-
-
 if __name__ == "__main__":
     OUT.mkdir(parents=True,exist_ok=True)
     car()
-    bike(0); bike(1)
     transit("bus","#e7ae54","#946039","#fff0c0")
     transit("subway","#f1e7cf","#427875","#60babb")
     transit("train","#eae9e0","#374c80","#759cdf")
-    npc("backpack","#618fba","#47677e","#503e39","#efbb91")
-    npc("beret","#a65d57","#843e51","#433638","#dca581")
-    npc("hoodie","#699360","#456d59","#413941","#ba805f")
-    npc("coat","#8d7098","#6a537c","#292b38","#f0bd9d")
