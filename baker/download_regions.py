@@ -105,6 +105,17 @@ def fetch_osm(bounds, progress=None):
                      "）。请检查网络、稍后重试，或使用已下载地图。")
 
 
+def fetch_direct_osm(bounds):
+    # One explicitly requested, small neighbourhood, not a tile or bulk service.
+    query=urllib.parse.urlencode({"bbox":",".join(map(str,bounds))})
+    req=urllib.request.Request("https://api.openstreetmap.org/api/0.6/map?"+query,
+                              headers={"User-Agent":AGENT,"Accept":"application/xml"})
+    with urllib.request.urlopen(req,timeout=20) as response:
+        raw=response.read(MAX_XML+1)
+    validate_snapshot(raw,bounds)
+    return raw
+
+
 def validate_snapshot(raw,bounds):
     if not isinstance(raw,bytes) or not raw or len(raw)>MAX_XML:
         raise ValueError("未得到可使用的区域地图。")
@@ -182,7 +193,7 @@ def install(request,progress,fetch=None,terrain_fetch=None):
         raise ValueError("请给地图取一个 2–22 字的本地名称。")
     name=name.strip()
     if name in {"上海","杭州","济宁","西安"}:
-        raise ValueError("这个名字已用于内置地图，请加一个片区名。")
+        raise ValueError("请使用片区名，不要仅用保留的城市名。")
     bounds=bbox_at(request.get("lon"),request.get("lat"),request.get("radius"))
     root=cache_path(request)
     ident="pack-"+hashlib.sha256(json.dumps(bounds).encode()).hexdigest()[:14]
@@ -201,14 +212,25 @@ def install(request,progress,fetch=None,terrain_fetch=None):
     root.mkdir(parents=True,exist_ok=True)
     filename.parent.mkdir(parents=True,exist_ok=True)
     progress("download")
-    raw=fetch(bounds) if fetch is not None else fetch_osm(bounds,progress)
+    source="OpenStreetMap / Overpass"
+    if fetch is not None:
+        raw=fetch(bounds)
+    elif request.get("prefer_direct_osm") is True and request["radius"]<=1.5:
+        try:
+            raw=fetch_direct_osm(bounds)
+            source="OpenStreetMap API / ODbL"
+        except (OSError,ValueError):
+            progress("download_backup")
+            raw=fetch_osm(bounds,progress)
+    else:
+        raw=fetch_osm(bounds,progress)
     progress("validate_download")
     xml,stats=validate_snapshot(raw,bounds)
     packed=gzip.compress(xml,compresslevel=5,mtime=0)
     progress("save_region")
     _atomic(filename,packed)
     entry={"city":name,"title":name+" · 已下载","id":ident,"bbox":list(bounds),"bytes":len(packed),
-           "source":"OpenStreetMap / Overpass","stats":stats,"downloaded_at":int(time.time())}
+           "source":source,"stats":stats,"downloaded_at":int(time.time())}
     out=[x for x in regions if x.get("id")!=ident]+[entry]
     _atomic(root/"regions.json",json.dumps({"regions":out},ensure_ascii=False,separators=(",",":")).encode())
     terrain=_terrain_status(filename,bounds,progress,terrain_fetch)

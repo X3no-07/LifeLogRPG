@@ -111,6 +111,7 @@ var found: Array = []
 var spin: ProgressBar
 var busy := false
 var previous_example := SHANGHAI
+var _no_presets := false
 const PinPicker=preload("res://scripts/pin_picker.gd")
 var pin_view: VBoxContainer
 var pin_canvas: Control
@@ -159,6 +160,8 @@ func _apply_palette() -> void:
 
 
 func _ready() -> void:
+    _no_presets=OS.has_feature("no_presets") or FileAccess.file_exists(_runtime_dir().path_join("no-presets"))
+    if _no_presets: previous_example=""
     _apply_palette()
     set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     var app_theme := Theme.new()
@@ -202,7 +205,9 @@ func _ready() -> void:
     resized.connect(_resize_layout)
     _resize_layout()
     diary.text=previous_example
-    if "--jining-demo" in OS.get_cmdline_user_args():
+    if _no_presets:
+        _switch_city(city.selected)
+    elif "--jining-demo" in OS.get_cmdline_user_args():
         city.select(2)
         _switch_city(2)
     _build_review()
@@ -283,7 +288,7 @@ func _build_form() -> void:
     hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     body.add_child(hint)
 
-    diary=_text_area("例如：下午先去豫园，后来走到外滩。")
+    diary=_text_area("下载地区地图后，输入你的路线日记。" if _no_presets else "例如：下午先去豫园，后来走到外滩。")
     diary.custom_minimum_size.y=116
     diary.text_changed.connect(_sync_submit)
     body.add_child(diary)
@@ -291,12 +296,9 @@ func _build_form() -> void:
     var actions:=HBoxContainer.new()
     actions.add_theme_constant_override("separation",12)
     body.add_child(actions)
-    actions.add_child(_label("所在城市",15,WHITE))
+    actions.add_child(_label("地区地图" if _no_presets else "所在城市",15,WHITE))
     city=OptionButton.new()
-    city.add_item("上海")
-    city.add_item("杭州西湖")
-    city.add_item("济宁任城 · 测试区")
-    _add_region_options(city)
+    _reset_region_options()
     city.custom_minimum_size=Vector2(161,38)
     for state in ["normal","hover","pressed","disabled"]:
         city.add_theme_stylebox_override(state,_field_style(FIELD_EDGE))
@@ -323,6 +325,7 @@ func _build_form() -> void:
         _sync_submit()
     )
     actions.add_child(example_button)
+    example_button.visible=not _no_presets
 
     button=_button("识别地点",true)
     button.custom_minimum_size.y=48
@@ -360,15 +363,30 @@ func bundled_example_pins(city_name:String, diary_text:String) -> Array:
         return false)
 
 
-func _add_region_options(menu: OptionButton) -> void:
-    var rt:=OS.get_executable_path().get_base_dir().path_join("runtime")
+func _runtime_dir() -> String:
     if OS.has_feature("editor") or OS.get_name()=="Linux":
         var override_dir:=OS.get_environment("LIFELOG_DEMO_RUNTIME")
-        rt=override_dir if not override_dir.is_empty() else ProjectSettings.globalize_path("res://")
-    var data_dir:=rt.path_join("data")
+        return override_dir if not override_dir.is_empty() else ProjectSettings.globalize_path("res://")
+    return OS.get_executable_path().get_base_dir().path_join("runtime")
+
+func _region_offset() -> int:
+    return 0 if _no_presets else 3
+
+func _reset_region_options() -> void:
+    city.clear()
+    _region_options.clear()
+    _bundled_example_pins.clear()
+    _bundled_example_aliases.clear()
     var used:=["上海","杭州","济宁"]
-    _read_region_options(menu,data_dir,used,true)
-    _read_region_options(menu,"user://map-packs",used)
+    if not _no_presets:
+        city.add_item("上海")
+        city.add_item("杭州西湖")
+        city.add_item("济宁任城 · 测试区")
+        _read_region_options(city,_runtime_dir().path_join("data"),used,true)
+    _read_region_options(city,"user://map-packs",used)
+    if city.item_count==0:
+        city.add_item("请先下载地区地图")
+    city.select(0)
 
 func _read_region_options(menu:OptionButton,data_dir:String,used:Array,bundled:bool=false) -> void:
     var file:=FileAccess.open(data_dir.path_join("regions.json"),FileAccess.READ)
@@ -407,12 +425,20 @@ func _read_region_options(menu:OptionButton,data_dir:String,used:Array,bundled:b
         if _region_options.size()>=100: break
 
 func _city_value(i:int) -> String:
-    if i<3: return ["上海","杭州","济宁"][maxi(i,0)]
-    return str(_region_options[i-3]["city"])
+    if i<0: return ""
+    var offset:=_region_offset()
+    if i<offset: return ["上海","杭州","济宁"][i]
+    var j:=i-offset
+    return str(_region_options[j]["city"]) if j<_region_options.size() else ""
 
 func _switch_city(i:int) -> void:
     var old_example:=previous_example
-    if i<3:
+    if _no_presets:
+        previous_example=""
+        hint.text="没有预装地图。请先点击「下载地图」。" if _city_value(i).is_empty() else "使用本机地区地图，识别地点和回放不需要 Key。"
+        _sync_submit()
+        return
+    if i>=0 and i<3:
         previous_example=[SHANGHAI,HANGZHOU,JINING][i]
         example_button.text=["填入上海示例","填入西湖示例","填入济宁步行示例"][i]
         hint.text=["输入日记，识别地点并确认路线。无需 Key。","杭州仅覆盖西湖区域。输入日记后可确认路线，无需 Key。","济宁仅覆盖任城试验区域。地点以离线地图的标注为准。"][i]
@@ -429,7 +455,7 @@ func _switch_city(i:int) -> void:
 
 func _sync_submit() -> void:
     if is_instance_valid(button):
-        button.disabled=busy or diary.text.strip_edges().is_empty() or diary.text.length()>600
+        button.disabled=busy or _city_value(city.selected).is_empty() or diary.text.strip_edges().is_empty() or diary.text.length()>600
 
 func _submit() -> void:
     if busy or review.visible or pin_view.visible or history_view.visible: return
@@ -437,15 +463,19 @@ func _submit() -> void:
     if text.is_empty() or text.length()>600:
         show_status("请输入一段 600 字以内的日记。",true)
         return
+    var area:=_city_value(city.selected)
+    if area.is_empty():
+        show_status("请先下载或选择地区地图。",true)
+        return
     duration.apply()
-    run_requested.emit(text,duration.value,_city_value(city.selected))
+    run_requested.emit(text,duration.value,area)
 
 func set_busy(b:bool) -> void:
     busy=b
     diary.editable=not b
     city.disabled=b
     duration.editable=not b
-    example_button.disabled=b
+    example_button.disabled=b or previous_example.is_empty()
     history_button.disabled=b
     cancel.visible=b
     spin.visible=b
@@ -1516,17 +1546,18 @@ func _build_region_downloader() -> void:
     var privacy:=_label("只向地图与 ESA 地表服务请求所选范围，不上传日记。卫星地表不可用时仍能按 OSM 画图。",14,MUTED)
     privacy.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(privacy)
-    var quick:=OptionButton.new()
-    quick.add_item("选择公开景点示例 / 自填坐标")
-    for vinfo in REGION_PRESETS: quick.add_item(vinfo[0])
-    quick.item_selected.connect(func(i:int):
-        if i>0:
-            _regions_name.text=REGION_PRESETS[i-1][0]
-            _regions_lon.text=str(REGION_PRESETS[i-1][1])
-            _regions_lat.text=str(REGION_PRESETS[i-1][2]))
-    v.add_child(quick)
+    if not _no_presets:
+        var quick:=OptionButton.new()
+        quick.add_item("选择公开景点示例 / 自填坐标")
+        for vinfo in REGION_PRESETS: quick.add_item(vinfo[0])
+        quick.item_selected.connect(func(i:int):
+            if i>0:
+                _regions_name.text=REGION_PRESETS[i-1][0]
+                _regions_lon.text=str(REGION_PRESETS[i-1][1])
+                _regions_lat.text=str(REGION_PRESETS[i-1][2]))
+        v.add_child(quick)
     _regions_name=LineEdit.new()
-    _regions_name.placeholder_text="本地名称，例如 南京夫子庙"
+    _regions_name.placeholder_text="给这片地图起个名字" if _no_presets else "本地名称，例如 南京夫子庙"
     _regions_name.max_length=22
     v.add_child(_regions_name)
     var coords:=HBoxContainer.new()
@@ -1572,7 +1603,7 @@ func _submit_region_download() -> void:
         return
     _regions_radius.apply()
     _regions_popup.get_ok_button().disabled=true
-    regional_download_requested.emit({"area_name":_regions_name.text,"lon":x.to_float(),"lat":y.to_float(),"radius":_regions_radius.value})
+    regional_download_requested.emit({"area_name":_regions_name.text,"lon":x.to_float(),"lat":y.to_float(),"radius":_regions_radius.value,"prefer_direct_osm":_no_presets})
 
 func region_job_message(message:String,error:bool) -> void:
     if not is_instance_valid(_regions_status): return
@@ -1582,11 +1613,8 @@ func region_job_message(message:String,error:bool) -> void:
 
 func install_region_result(entry:Dictionary,cached:bool,landcover:String="osm") -> void:
     _regions_popup.hide()
-    while city.item_count>3:city.remove_item(city.item_count-1)
-    _region_options.clear()
-    _bundled_example_pins.clear()
-    _add_region_options(city)
-    for i in range(3,city.item_count):
+    _reset_region_options()
+    for i in range(_region_offset(),city.item_count):
         if _city_value(i)==entry.get("city"):
             city.select(i)
             _switch_city(i)

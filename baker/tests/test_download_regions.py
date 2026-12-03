@@ -75,3 +75,27 @@ def test_shipped_tinyworlds_opt_in_does_not_replace_existing_atlases(tmp_path):
     (tmp_path / "regions.json").write_text(json.dumps({"regions":regions}))
     assert tinyworlds_region(tmp_path, "昆明翠湖")["map_path"].endswith("kunming-green-lake.osm.gz")
     assert tinyworlds_region(tmp_path, "西安") is None
+
+
+@pytest.mark.parametrize("direct_ok", [True, False])
+def test_clean_small_pack_direct_osm_then_backup(tmp_path, monkeypatch, direct_ok):
+    import io
+    from baker import download_regions as dl
+
+    calls, stages = [], []
+    def opened(request, timeout):
+        url=request.full_url
+        calls.append(url)
+        if len(calls)==1 and not direct_ok:
+            return io.BytesIO(b"<html>Busy</html>")
+        return io.BytesIO(SIMPLE)
+
+    monkeypatch.setattr(dl.urllib.request, "urlopen", opened)
+    req=dict(area_name="自选测试区域",lon=108.94,lat=34.26,radius=1,region_cache=str(tmp_path),prefer_direct_osm=True)
+    result=install(req,stages.append,terrain_fetch=lambda _: {"version":1,"profile":"regional-art","surfaces":[]})
+    assert calls[0].startswith("https://api.openstreetmap.org/api/0.6/map?bbox=")
+    assert len(calls)==(1 if direct_ok else 2)
+    assert ("download_backup" in stages)==(not direct_ok)
+    if not direct_ok:
+        assert calls[1].startswith(dl.APIS[0])
+    assert result["entry"]["source"]==("OpenStreetMap API / ODbL" if direct_ok else "OpenStreetMap / Overpass")

@@ -148,3 +148,7 @@ python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json da
 四套 NPC 现已提供与主角共用的四向走路动画（每个方向三张不同姿势，按四帧循环、8 FPS）。回放里的对话 NPC 仍站着说话；走路帧并未接入跟随、进场或离场行为。可用 Godot 运行 `godot --path . --script res://tools/npc_walk_preview.gd` 检查全套走路帧。
 
 济宁两校区便携数据包可运行 `python tools/prepare_jining_school_aliases.py <runtime/data/regions.json>` 写入学校全名。确认路线时，两个校名对应附近真实公共道路点，不代表校门或校园内通行。
+
+### 无预置 Windows 版
+
+导出 `Windows Clean`，便携包保留 `runtime/baker`、Python、Node、Tinyworlds 及配置，`runtime` 下放一个空文件 `no-presets`，不附任何 `runtime/data` 地图文件或路线存档。首次打开时不预填日记，也不提供下载位置的快捷示例。已有本机地图和历史存档不受影响。先通过「下载地图」手填 WGS84 经纬度，下载后可断网回放；小片区优先尝试 OSM 地图 API，失败时再用 Overpass，地表分类不可用仍可使用基础地图。
