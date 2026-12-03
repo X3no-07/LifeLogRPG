@@ -1,98 +1,33 @@
 # Life Log RPG
 
-把真实生活日志或经纬度路线，做成可回放的 GBA 像素风 RPG 场景：真实地图、真实路线、NPC 对话、换乘、天气、捏脸，回放随时控制。
-
-## 当前进度
-
-坐标烘焙、真实街景、NPC 对话、换乘、天气、捏脸和回放控制已有原型。楼和路都按真实地图画，回放能随时暂停、变速、跳转。
-
-**美术阶段已开始。** 主角使用四向像素动画，实景回放在到站时展示地点及已知类别，并高亮可确认的建筑轮廓。王府井实景复跑命令、素材来源和后续制作见 [美术交接方案](HANDOFF.md)。
+把日记里的真实路线变成可回放的 Tinyworlds 斜视像素地图。不用 API Key。
 
 ## 快速体验
 
-安装 Godot 4.7.1，在仓库根目录回放随仓库提供的真实坐标样例。已有存档可直接离线播放。
+1. 把 Windows 便携包完整解压到新文件夹，双击 `LifeLogRPG.exe`。不要只复制 EXE，旁边的 `runtime/` 提供绘图和地图组件。
+2. 点击「下载地图」，搜索地点并选中正确的地区，再点「下载并保存」。首次搜索和下载需要联网；无预置版不会自带地图或日记。
+3. 选中标有「已下载」的地图，输入日记，或者从「本机常用地点」设置起点、终点。
+4. 点击「识别地点」，确认路线，再点「生成回放」。地图段用 Tinyworlds，右上角可切换全景和局部镜头。地图下载后可以离线生成与回放。
+
+这就是唯一的桌面回放入口。原型时期的俯视播放器已不再作为场景或桌面入口提供。不会删除本机历史；旧画面也不会自动重画，要换画法请重新确认并生成路线。
+
+点位和街景受公开地图覆盖限制。走路、骑行、开车分别用对应的路网；公交、地铁、火车按离线的有向站序匹配，不是实时规划。断路或地点不足时会提示，不能用直线冒充路线。地图数据 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。
+
+## 从源码启动
+
+需要 Godot 4.7（使用匹配版本的导出模板）、Python 3 和 Node.js 22+。从仓库根目录启动默认场景：
 
 ```powershell
-godot --path . --log=res://saved_logs/log_coords_route.json
+python -m pip install Pillow requests pytest
+godot --path .
 ```
 
-还可以用 `log_p13.json` 回放「从天安门走到故宫」。旧存档只有 JSON 时，播放器会使用 TileMap 绘制。
-
-## 烘焙一段新日志
-
-Python 入口为 `python -m baker.cli`。烘焙需要 Pillow，联网地图与接口调用需要 requests，补充楼需要 duckdb（`pip install duckdb`，没有它也能跑，只是楼只用 OSM 的）。
+Windows 开发环境需要可用的 Python（或设置 `LIFELOG_PYTHON`）。Node 放在 `node/node.exe`，是 Tinyworlds 渲染所需的组件。Godot 导出本身不会复制外部 `runtime/`，所以导出的单个 EXE 不是完整便携包。预置数据属于单独的开发／完整包，见下文；日常测试推荐不预装任何地区的 `Windows Clean`。
 
 ```powershell
-python -m pip install Pillow requests
-
-# 真实坐标，按项目约定输入 GCJ-02；联网读取 OpenStreetMap
-python -m baker.cli --coords "116.40,39.90;116.41,39.91;116.42,39.92" --target-duration 30 --name demo_coords
-
-# 自然语言日记，先配置高德和 DeepSeek 的 Key
-python -m baker.cli --text "我从国贸走到三里屯，路上碰到老张，一起去吃了火锅" --name demo_text
-
-# 使用内置模拟数据
-python -m baker.cli --mock --name demo_mock
-```
-
-坐标模式可通过 OpenStreetMap 的公开接口取得真实街景，并在本地用 A* 寻路。若地图服务取数失败，烘焙器会回退到合成地图。文本模式默认由 DeepSeek 提取地名，并通过高德获取坐标和路径。
-
-生成结果保存在 `saved_logs/`。`<name>.json` 提供回放数据，`<name>_map.png` 提供底图。配置文件可通过 `bake.output_dir` 调整输出位置。
-
-```powershell
-godot --path . --log=res://saved_logs/demo_coords.json
-```
-
-实际 API Key 放入 `config.local.json`，也可以用环境变量 `LIFELOG_AMAP_KEY`、`LIFELOG_DEEPSEEK_KEY` 或 `LIFELOG_MINIMAX_KEY`。`python baker/check_api.py` 可以检查接口配置。
-
-## 播放操作
-
-| 操作 | 按键 |
-|---|---|
-| 暂停和继续 | 空格 |
-| 加速或减速 | ↑ / ↓ |
-| 从起点重播 | R |
-| 跳转 | 点击进度条 |
-
-## 目录与验证
-
-- `baker/` 包含烘焙入口、地图和接口逻辑、像素地图渲染器及测试。
-- `scripts/` 和 `scenes/` 包含 Godot 播放器。
-- `assets/tiles/` 包含 TileMap、编辑预览和室内图标使用的素材。
-- `saved_logs/` 随仓库附带默认回放、实景、换乘、天气和头像示例。新烘焙输出默认留在本机。
-- [接口约定](INTERFACES.md) 记录 Baker 与 Godot 之间的数据契约。
-
-```powershell
-python -m pip install pytest
 python -m pytest baker/tests/
-godot --headless --path . --quit-after 60
+godot --headless --path . --editor --import --quit
 ```
-
-## 0 Key 日记回放（试验功能）
-
-不使用高德或模型 API：在 OpenStreetMap 的**已命名景点**中按日记顺序匹配地点，
-再沿可步行的 OSM 路网做 A* 寻路。断路或地点不足会报错，不用直线代替。
-现有中文日记启动器和不带 `--zero-key` 的命令行为不变。
-
-```powershell
-python -m pip install Pillow
-python -m baker.cli --zero-key --city 杭州 --text "下午先去雷峰塔。沿西湖边走到柳浪闻莺歇了一会儿，最后逛了钱王祠。" --target-duration 30 --name hangzhou_zero_key
-godot --path . --log=res://saved_logs/hangzhou_zero_key.json
-```
-
-首次运行用杭州西湖预设范围下载 OSM XML。其他地区要提供小范围
-`--osm-bbox 西经度,南纬度,东经度,北纬度`，或使用已有 OSM XML：
-`--osm-file your-area.osm`。用本地文件时不联网。不要把缓存提交到仓库。
-
-输出是原有 Godot 播放器能读的 JSON 和像素底图 PNG；不包含 Tinyworlds 斜视实验、
-公交规划、真实 GPS 轨迹或实地通行验证。路线接到景点附近的道路节点，不保证命中入口。
-地图数据 © OpenStreetMap contributors（https://www.openstreetmap.org/copyright）。
-
-## 零 Key 桌面路线版
-
-当前桌面入口使用本地 OSM 数据。输入日记后先确认地点，并可修改每站到下一站的出行方式；缺省为步行。骑行和开车走各自的路网，开车超过 2 公里时展示沿路范围。公交、地铁、火车按离线数据中的有向站序匹配，换乘站须明确写出，不提供实时时刻表或自动换乘查询。
-
-离线地图由发行包提供，开发时放在 `data/`，Windows 便携包中放在 `runtime/data/`。上海站序可用 `PYTHONPATH=. python tools/make_transit_index.py shanghai.pbf shanghai-transit.json` 从同一份 OSM 提取包生成（需 Python osmium）。地图数据 © OpenStreetMap contributors；济宁建筑另用 Overture Maps 和 CNBH-10m，发行包内附来源说明。Windows 导出请先安装对应版本的 Godot 导出模板。
 
 ### 日记事件、镜头和本机历史
 
@@ -102,13 +37,13 @@ godot --path . --log=res://saved_logs/hangzhou_zero_key.json
 
 ### 西湖原版像素美术
 
-便携版中的 `runtime/data/westlake_tinyworlds/` 来自杭州西湖原始演示的同一 Tinyworlds 场景、原画法与配色。生成日记时仍重新计算真实路线，并按路线从原版场景裁图，不复用原演示的路线或视频。只有整条路线和回放画框都落在美术包覆盖内时使用；超出范围或未安装美术包，仍由通用画法绘制。0 Key、停留、镜头、进度和本地历史不变。地图数据来源及许可见便携包中的说明。
+便携版中的 `runtime/data/westlake_tinyworlds/` 来自杭州西湖原始演示的同一 Tinyworlds 场景、原画法与配色。生成日记时仍重新计算真实路线，并按路线从原版场景裁图，不复用原演示的路线或视频。只有整条路线和回放画框都落在美术包覆盖内时使用；超出范围时请下载路线所在地区后重新生成。0 Key、停留、镜头、进度和本地历史不变。地图数据来源及许可见便携包中的说明。
 
 开发环境将美术包放在 `data/westlake_tinyworlds/`。原画导出入口为 `tools/export_westlake_art.mjs`：将它放在带有已编译 JS 与西湖 `scene-grid` 的 Tinyworlds pipeline 根目录，运行 `TINY_CITY=tinyhztest TINY_VIEW=grid node export_westlake_art.mjs <输出目录> <原演示路线JSON>`。原有日记约定和离线地图包的位置不变。
 
 ### 为其它地区制作同款 Tinyworlds 美术包
 
-应用可安装本地地区包，按真实路线自动裁取同一 Tinyworlds 渲染器的斜视像素地图。无需下载全国数据；每个包只覆盖一个可回放的局部范围。没有匹配原画的路线会继续使用通用底图，长距离路线要拆段。已做杭州西湖、济宁任城与西安钟鼓楼小范围试验，不等同于全国离线路网或地址库已部署。
+应用可安装本地地区包，按真实路线自动裁取同一 Tinyworlds 渲染器的斜视像素地图。无需下载全国数据；每个包只覆盖一个可回放的局部范围。有下载包但没有预绘图的路线由 Tinyworlds 当场生成；长距离路线要拆段。已做杭州西湖、济宁任城与西安钟鼓楼小范围试验，不等同于全国离线路网或地址库已部署。
 
 使用 Tinyworlds 上游提交 `0d48a72688875b9642dca48ea63405f0704e40de` 的 Node ≥22 pipeline。在 pipeline 的 `src/cities/` 加入 `tools/tinyworlds_regions/lifelog.ts`，在 `index.ts` 导入并把 `lifelog` 加入 `CITIES`。该适配器基于上游的 Philadelphia 配置，继承西湖演示的 0° 斜视、0.5 像素/投影米和同一画法。将 `export_region.mjs`、`local_parquet.mjs` 复制到 pipeline 根目录，分别命名为 `lifelog-region-export.mjs`、`lifelog-local-parquet.mjs`，安装上游依赖并运行 TypeScript 构建。然后运行：
 

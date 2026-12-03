@@ -60,3 +60,15 @@ def test_bundled_school_alias_uses_only_the_registered_road_pins(tmp_path):
     for chosen in ([], [{**pin,"osm":"1"}]):
         assert _bundled_place_aliases(masked, source, title, chosen) == (masked, [])
     assert _bundled_place_aliases(masked, source, "济宁", [pin]) == (masked, [])
+
+
+def test_desktop_tinyworlds_requirement_never_silently_falls_back(tmp_path, monkeypatch):
+    import pytest
+    from baker import iso_art, westlake_art
+
+    monkeypatch.setattr(westlake_art, "open_region_frame", lambda _: None)
+    plan = {"waypoints": [{"lon": 114.1, "lat": 30.5}, {"lon": 114.11, "lat": 30.5}]}
+    path = tmp_path / "iso.json"
+    with pytest.raises(ValueError, match="Tinyworlds"):
+        iso_art.render(plan, {}, 30, "新地区", path, require_tinyworlds=True)
+    assert not path.exists()

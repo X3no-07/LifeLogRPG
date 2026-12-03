@@ -176,23 +176,16 @@ def test_mock_dialogs_anchored_to_waypoints():
         "老张! 这边这边", "走, 中午请你吃饭"]
 
 
-def test_main_camera_clamped_and_no_smoothing():
-    """Godot 相机: 直接跟随人物 + 夹到地图边界内, 不用位置平滑。
-    平滑会让相机滞后人物 (滞后 = 速度/平滑速度), 速度一变、拐弯、
-    换乘停顿时滞后量跟着变, 人物在画面里来回晃; 夹紧则是修地图
-    边缘露出深色底 (视口伸出地图外)。"""
-    src = _read_gd("main.gd")
-    # 没有位置平滑 (lag 来源)
+def test_current_camera_clamps_and_keeps_integer_pixel_offsets():
+    src = _read_gd("diary_replay.gd")
     assert "position_smoothing_enabled" not in src
-    assert "position_smoothing_speed" not in src
-    # 有夹紧函数, 跟随和初始化都走夹紧
-    assert "func _clamp_camera_position" in src
-    assert "camera.position = _clamp_camera_position(player.position)" in src
-    # 夹紧逻辑: 可见世界尺寸 = 视口 / zoom, 地图尺寸 = 网格 x tile_size,
-    # 地图比视口小时居中
-    assert "get_visible_rect().size / camera.zoom" in src
-    assert "get_grid_width() * tile_size" in src
-    assert "get_grid_height() * tile_size" in src
-    assert "map_px.x * 0.5" in src
-    assert "clamp(pos.x, half.x, map_px.x - half.x)" in src
-    assert "clamp(pos.y, half.y, map_px.y - half.y)" in src
+    assert "static func follow_offset" in src
+    assert "target * FOLLOW_ZOOM" in src
+    assert ".clamp(VIEW.size - extent, Vector2.ZERO).round()" in src
+
+
+def test_desktop_exposes_only_launcher_scene():
+    assert 'run/main_scene="res://scenes/launcher.tscn"' in (REPO / "project.godot").read_text()
+    assert not (REPO / "scenes" / "main.tscn").exists()
+    assert "--log=" not in (REPO / "README.md").read_text()
+    assert "saved_logs/log_coords_route.json" not in (REPO / "export_presets.cfg").read_text()

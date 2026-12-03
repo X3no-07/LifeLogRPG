@@ -5,7 +5,7 @@ from baker.building_art import art
 from baker.building_style import archetype
 
 W,H=800,489
-def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(),locked_events=False,downloaded_region=None):
+def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(),locked_events=False,downloaded_region=None,require_tinyworlds=False):
     route=[(p["lon"],p["lat"]) for p in plan["waypoints"]]
     if downloaded_region:
         from .desktop_tinyworlds import make_frame
@@ -34,6 +34,8 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
             return _write_map(plan, osm, duration, city, path, route, frame.project,
                 frame.ground, frame.foreground, building_release, events, locked_events,
                 art_source=source, vertical_pixels_per_metre=frame.vertical_pixels_per_metre)
+    if require_tinyworlds:
+        raise ValueError("这条路线没有可用的 Tinyworlds 地图。请下载路线所在地区，选中标有「已下载」的地图，再重新确认路线。")
     lon,lat=route[0]
     cx=math.cos(math.radians(lat))*111195
     # For a pedestrian map use a 30-degree cartographic rotation and oblique elevation.

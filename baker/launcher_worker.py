@@ -141,7 +141,7 @@ def _bake(request: Dict[str, Any], progress: Callable[[str], None]) -> Path:
         if any(mode!="walking" for mode in modes):
             from .multimodal import bake
             try:
-                return bake(text,matched,modes,city,cached,output,duration,progress,downloaded_region=downloaded)
+                return bake(text,matched,modes,city,cached,output,duration,progress,downloaded_region=downloaded,require_tinyworlds=True)
             except (OSError,ValueError) as error:
                 raise LauncherError(str(error)) from None
     elif request.get("action")=="bake":
@@ -167,7 +167,7 @@ def _bake(request: Dict[str, Any], progress: Callable[[str], None]) -> Path:
     from .indoor_demo import mark_wanda_lobby
     names=[s["name"] for s in generator.diary_plan["stops"]]
     events=mark_wanda_lobby(events_for_stops(text,names),text,city,names)
-    render(generator.diary_plan, scene, duration, city, log_path, building_release=release, events=events, downloaded_region=downloaded)
+    render(generator.diary_plan, scene, duration, city, log_path, building_release=release, events=events, downloaded_region=downloaded,require_tinyworlds=True)
     return log_path
 
 

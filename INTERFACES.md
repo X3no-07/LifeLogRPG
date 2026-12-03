@@ -1,5 +1,7 @@
 # Life Log RPG — 接口与结构规范 (INTERFACES)
 
+> 下文的旧 JSON 协议属于历史原型。当前桌面入口只走 README 所述的启动器 → 地图 → 确认路线 → Tinyworlds。旧场景和旧启动命令已下线。
+
 > 本文档是 baker ↔ Godot 之间的 **单一事实来源**。
 > 任何字段名、模块 API、目录结构变更必须同步更新本文 + `baker/core/schema.py` + `scripts/loader.gd`。
 
@@ -14,7 +16,7 @@ LifeLogRPG/
 ├── INTERFACES.md                 # 本文件 (开发接口契约)
 │
 ├── scenes\
-│   └── main.tscn                 # 主场景 (挂 scripts\main.gd)
+│   └── launcher.tscn             # 当前桌面入口
 │
 ├── scripts\                      # Godot 端 (12 个模块)
 │   ├── main.gd                   # 主控制器 — 启动 + 主循环
@@ -374,8 +376,7 @@ baker/cli.py
 ```
 
 ```
-Godot main.tscn
-  └── scripts/main.gd
+旧 Godot 原型（已撤下，不适用于当前启动器）
         ├── LogLoader (loader.gd)
         ├── WorldBuilder (world.gd)
         ├── Player (player.gd)

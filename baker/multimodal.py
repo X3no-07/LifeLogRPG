@@ -275,7 +275,7 @@ def _stage_times(legs,duration,events):
         if e is not None:e["play_seconds"]=d
     return [tot[id(a)] for a in legs]
 
-def bake(text,hits,modes,city,cached,output,duration,progress, *, downloaded_region=None):
+def bake(text,hits,modes,city,cached,output,duration,progress, *, downloaded_region=None, require_tinyworlds=False):
     from .modes.zero_key_text import _read_osm
     from .city_pack import read_city_pack
     from .clients.osm import parse_osm_api_xml,parse_overpass
@@ -313,7 +313,7 @@ def bake(text,hits,modes,city,cached,output,duration,progress, *, downloaded_reg
             p=out/'iso.json'
             leg["scene"]=str(i)+"/iso.json"
             render(a['plan'],scene,end-t,city,p,building_release=release,
-                buffer_m=50 if a['buffer'] else 0,events=a.get("events",()),locked_events=True, downloaded_region=downloaded_region)
+                buffer_m=50 if a['buffer'] else 0,events=a.get("events",()),locked_events=True, downloaded_region=downloaded_region,require_tinyworlds=require_tinyworlds)
             if a.get("events"):
                 for e in json.loads(p.read_text(encoding="utf-8"))["events"]:
                     global_events.append({**e,"t0":e["t0"]+t,"t1":e["t1"]+t})
