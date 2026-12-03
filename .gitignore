@@ -63,3 +63,6 @@ __pycache__/
 .venv/
 venv/
 .env
+
+# Offline data is supplied with builds; development links remain local.
+/data/

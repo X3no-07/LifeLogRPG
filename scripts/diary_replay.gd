@@ -1,0 +1,256 @@
+extends Node2D
+signal return_requested
+const Walker = preload("res://scripts/player.gd")
+const Timeline = preload("res://scripts/playback.gd")
+const CAP = Color("#101b26")
+const GOLD = Color("#ffe294")
+const ICE = Color("#b4fffb")
+const ZOOM = 1.6
+const VIEW = Rect2(0, 0, 1280, 782)
+var replay_path: String
+var external_clock := false
+var travel_mode := "walking"
+var stage_caption := ""
+var travel_playing := false
+var duration: float
+var city_name: String
+var building_release: String
+var height_layer: String
+var meters: int
+var back_button: Button
+var points: Array = []
+var named_stops: Array = []
+var screen_points := PackedVector2Array()
+var base: ImageTexture
+var foreground: ImageTexture
+var mask: Image
+var playback: Node
+var player: Node2D
+var prev := Vector2.ZERO
+var foot := Vector2.ZERO
+var cached_index: int = 0
+var covered := false
+var elapsed := 0.0
+var obscured_frames := 0
+var total_frames := 0
+var overs: Array[Vector2] = []
+var font: SystemFont
+var canvas: CanvasLayer
+var slider: HSlider
+var pause_button: Button
+var speed_button: Button
+
+
+func _ready() -> void:
+    texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+    font = SystemFont.new()
+    font.font_names = PackedStringArray(["Microsoft YaHei UI", "Noto Sans CJK SC","Noto Sans CJK JP","Segoe UI","DejaVu Sans"])
+    playback = Timeline.new()
+    add_child(playback)
+    player = Walker.new()
+    add_child(player)
+    player.build(30)
+    player.z_index = 10
+    if not external_clock: _controls()
+    _load_route()
+
+func _read_image(s: String) -> Image:
+    if ResourceLoader.exists(s, "Texture2D"):
+        var tex := load(s) as Texture2D
+        if tex:
+            return tex.get_image()
+    var im := Image.new()
+    var result := im.load_png_from_buffer(FileAccess.get_file_as_bytes(s))
+    assert(result == OK, s)
+    return im
+
+func _load_route() -> void:
+    var folder:=replay_path.get_base_dir()
+    var payload: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(replay_path))
+    duration=float(payload["duration"])
+    city_name=payload["city"]
+    building_release=str(payload.get("building_release",""))
+    height_layer=str(payload.get("height_layer",""))
+    meters=int(payload["meters"])
+    mask = _read_image(folder.path_join("iso-front.png"))
+    foreground = ImageTexture.create_from_image(mask)
+    base = ImageTexture.create_from_image(_read_image(folder.path_join("iso-ground.png")))
+    points = payload["points"]
+    named_stops = payload["stops"]
+    for x in points:
+        screen_points.append(Vector2(x[0], x[1]) * ZOOM)
+    _sample_hidden_dashes()
+    playback.setup(duration, 0.25, 8.0, 1.0)
+    playback.start()
+    if not external_clock:
+        slider.max_value=duration
+        slider.set_value_no_signal(0.0)
+    foot = screen_points[0]
+    prev = foot
+    _position_at(0.0)
+
+func _masked(p: Vector2) -> bool:
+    var g := Vector2i((p / ZOOM).floor())
+    if g.x < 0 or g.y < 0 or g.x >= mask.get_width() or g.y >= mask.get_height():
+        return false
+    return mask.get_pixelv(g).a > 0.4
+
+func _sample_hidden_dashes() -> void:
+    overs.clear()
+    for i in range(1, screen_points.size()):
+        var a := screen_points[i-1]
+        var b := screen_points[i]
+        var dist := a.distance_to(b)
+        if dist < 1.0:
+            continue
+        for n in range(0, int(dist), 9):
+            var pos := a.lerp(b, n / dist)
+            if _masked(pos):
+                overs.append(pos)
+
+func _position_at(t: float) -> void:
+    while cached_index + 1 < points.size()-1 and t > float(points[cached_index+1][2]):
+        cached_index += 1
+    while cached_index > 0 and t < float(points[cached_index][2]):
+        cached_index -= 1
+    var a: Array = points[cached_index]
+    var b: Array = points[cached_index+1]
+    var f := clampf((t - float(a[2])) / maxf(0.0001, float(b[2])-float(a[2])), 0.0, 1.0)
+    foot = screen_points[cached_index].lerp(screen_points[cached_index+1], f)
+    var heading := screen_points[cached_index+1] - screen_points[cached_index]
+    player.position = foot.round()
+    player.visible = travel_mode=="walking"
+    var moving:bool=travel_playing if external_clock else playback.is_playing
+    player.set_walk_state(heading, moving and heading.length_squared() > 0.2)
+    covered = _masked(foot)
+    player.modulate = Color(0.33, 1.0, 0.95, 0.63) if covered else Color.WHITE
+
+func travel_tick(t:float,moving:bool) -> void:
+    travel_playing=moving
+    _position_at(t)
+    queue_redraw()
+
+func _process(dt: float) -> void:
+    if external_clock: return
+    elapsed += dt
+    playback.update(dt)
+    _position_at(playback.current_time)
+    total_frames += 1
+    if covered:
+        obscured_frames += 1
+    slider.set_value_no_signal(playback.current_time)
+    pause_button.text = "暂停" if playback.is_playing else "播放"
+    speed_button.text = "×%.2f" % playback.play_speed
+    queue_redraw()
+
+func _draw() -> void:
+    if base == null:
+        return
+    draw_texture_rect(base, VIEW, false)
+    if screen_points.size() >= 2:
+        draw_polyline(screen_points, Color("#213e42"), 7.0, false)
+        draw_polyline(screen_points, Color("#f6d998"), 3.0, false)
+        var traveled:=PackedVector2Array()
+        for i in range(cached_index+1): traveled.append(screen_points[i])
+        traveled.append(foot)
+        draw_polyline(traveled, ICE, 3.0, false)
+    draw_texture_rect(foreground, VIEW, false)
+    for p in overs:
+        draw_circle(p, 2.1, Color(0.62,0.99,1.0,0.80))
+    draw_circle(screen_points[0], 7.0, CAP)
+    draw_circle(screen_points[0], 4.0, Color("#81e9af"))
+    draw_circle(screen_points[-1], 8.0, CAP)
+    draw_circle(screen_points[-1], 4.6, GOLD)
+    for item in named_stops:
+        var a := Vector2(float(item[1]), float(item[2])) * ZOOM
+        var name: String = item[0]
+        var label_size := font.get_string_size(name,HORIZONTAL_ALIGNMENT_LEFT,-1,18)
+        draw_circle(a, 7.0, CAP)
+        draw_circle(a, 3.7, GOLD)
+        var chip := Rect2(a.x-label_size.x/2-9, a.y-40, label_size.x+18, 26)
+        draw_rect(chip, Color("#14262d"))
+        draw_string(font, Vector2(chip.position.x+9,chip.position.y+19), name,HORIZONTAL_ALIGNMENT_LEFT,-1,18,Color.WHITE)
+    draw_circle(foot, 13.5 if covered else 9.5, ICE if covered else GOLD, false, 2.0)
+    if travel_mode=="bicycling":
+        draw_circle(foot+Vector2(-9,-4),5,Color("#183034"),false,2)
+        draw_circle(foot+Vector2(9,-4),5,Color("#183034"),false,2)
+        draw_polyline(PackedVector2Array([foot+Vector2(-9,-4),foot+Vector2(-3,-12),foot+Vector2(9,-4),foot+Vector2(-9,-4)]),Color("#eef0a4"),2)
+        draw_rect(Rect2(foot+Vector2(-3,-22),Vector2(7,10)),Color("#b25843"))
+        draw_rect(Rect2(foot+Vector2(-3,-26),Vector2(7,5)),Color("#e7ba89"))
+    elif travel_mode=="driving":
+        draw_rect(Rect2(foot+Vector2(-14,-13),Vector2(28,13)),Color("#486c76"))
+        draw_rect(Rect2(foot+Vector2(-8,-20),Vector2(15,9)),Color("#a1bdc3"))
+        draw_rect(Rect2(foot+Vector2(-11,-4),Vector2(6,4)),Color("#17282e"))
+        draw_rect(Rect2(foot+Vector2(6,-4),Vector2(6,4)),Color("#17282e"))
+    draw_style_box(_pill(Color("#11242d")) ,Rect2(26,23,279,91))
+    draw_string(font,Vector2(47,53),"LIFELOG RPG     /     0 KEY",HORIZONTAL_ALIGNMENT_LEFT,-1,14,ICE)
+    draw_string(font,Vector2(47,91),city_name+" · "+("像素回放" if stage_caption.is_empty() else stage_caption),HORIZONTAL_ALIGNMENT_LEFT,-1,26,Color.WHITE)
+    draw_style_box(_pill(Color("#11242d")),Rect2(1041,26,214,41))
+    draw_string(font,Vector2(1061,53),"%s · %.2f km" % [{"walking":"步行","bicycling":"骑车","driving":"开车"}.get(travel_mode,"路线"),meters/1000.0],HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color.WHITE)
+    if external_clock:
+        var src:="OSM"
+        if not building_release.is_empty(): src+=" · Overture"
+        if not height_layer.is_empty(): src+=" · CNBH-10m"
+        draw_string(font,Vector2(45,105),src,HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("#aec2c5"))
+        return
+    draw_style_box(_pill(Color("#11242d")),Rect2(24,695,1232,71))
+    draw_string(font,Vector2(995,732),"%05.1f / %.1f 秒" % [playback.current_time,duration],HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color.WHITE)
+    var attribution := "地图数据 © OpenStreetMap contributors · 离线生成"
+    if not building_release.is_empty(): attribution = "© OpenStreetMap contributors · Overture Maps Foundation"
+    if not height_layer.is_empty(): attribution += " · CNBH-10m 楼高估算"
+    draw_string(font,Vector2(316,751),attribution,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#aec2c5"))
+
+func _pill(color:Color) -> StyleBoxFlat:
+    var sb:=StyleBoxFlat.new()
+    sb.bg_color=color
+    sb.border_color=Color("#64848a")
+    sb.set_border_width_all(1)
+    sb.set_corner_radius_all(14)
+    return sb
+
+func _controls() -> void:
+    canvas=CanvasLayer.new()
+    add_child(canvas)
+    pause_button=_button("暂停",Vector2(44,709),Vector2(86,42),func():
+        if playback.is_finished(): playback.reset()
+        else: playback.toggle()
+    )
+    _button("重播",Vector2(139,709),Vector2(78,42),func(): playback.reset())
+    speed_button=_button("×1",Vector2(227,709),Vector2(77,42),func():
+        playback.set_speed(1.0 if playback.play_speed >= 4 else playback.play_speed*2)
+    )
+    _button("返回路线",Vector2(1138,708),Vector2(118,42),func(): return_requested.emit())
+    slider=HSlider.new()
+    slider.position=Vector2(320,709)
+    slider.size=Vector2(650,31)
+    slider.max_value=30
+    slider.step=0.01
+    slider.add_theme_color_override("grabber_color",GOLD)
+    slider.value_changed.connect(func(t: float): playback.seek_to(t))
+    canvas.add_child(slider)
+
+func _button(s: String, p: Vector2, sz: Vector2, f: Callable) -> Button:
+    var b:=Button.new()
+    b.text=s
+    b.position=p
+    b.size=sz
+    b.add_theme_stylebox_override("normal",_pill(Color("#243c49")))
+    b.add_theme_stylebox_override("hover",_pill(Color("#385867")))
+    b.add_theme_stylebox_override("pressed",_pill(Color("#1b2d37")))
+    b.add_theme_font_override("font",font)
+    b.add_theme_font_size_override("font_size",17)
+    b.pressed.connect(f)
+    canvas.add_child(b)
+    return b
+
+func _unhandled_key_input(event: InputEvent) -> void:
+    if external_clock: return
+    if event is InputEventKey and event.pressed and not event.echo:
+        match event.keycode:
+            KEY_SPACE:
+                if playback.is_finished(): playback.reset()
+                else: playback.toggle()
+            KEY_R: playback.reset()
+            KEY_ESCAPE: return_requested.emit()
+            KEY_RIGHT: playback.seek_to(playback.current_time+3.0)
+            KEY_LEFT: playback.seek_to(playback.current_time-3.0)

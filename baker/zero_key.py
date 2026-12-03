@@ -35,6 +35,47 @@ def tags(e):
     return {t.get("k"): t.get("v") for t in e.findall("tag")}
 
 
+def poi_names(t, kind):
+    """Index named, mappable places; keep transport distinct from residential areas."""
+    tourism=t.get("tourism","")
+    leisure=t.get("leisure","")
+    historic=t.get("historic","")
+    amenity=t.get("amenity","")
+    place=t.get("place","")
+    building=t.get("building","")
+    shop=t.get("shop","")
+    railway=t.get("railway","")
+    public_transport=t.get("public_transport","")
+    scenic=tourism in {"attraction","museum","viewpoint","gallery","zoo","theme_park"}
+    if scenic:
+        category=tourism
+        score=5 if tourism=="viewpoint" and kind=="node" else 4
+    elif leisure in {"park","garden"} or historic or place=="square" or amenity in {"arts_centre","theatre","library","place_of_worship"}:
+        category=leisure if leisure in {"park","garden"} else historic or place or amenity
+        score=3
+    elif t.get("highway")=="bus_stop" or (public_transport=="platform" and t.get("bus")=="yes"):
+        category,score="bus_stop",2
+    elif railway in {"station","halt","subway_entrance","tram_stop"} or public_transport=="station" or amenity=="bus_station":
+        category,score="transport_station",3
+    elif t.get("landuse")=="residential" or building in {"residential","apartments","dormitory"}:
+        category,score="residential",4
+    elif shop in {"mall","department_store","supermarket"} or building in {"retail","supermarket"}:
+        category,score="shopping",4
+    elif building in {"commercial","office"} or bool(t.get("office")):
+        category,score="commercial",3
+    elif shop not in {"","vacant","no","yes"}:
+        category,score="shop",2
+    elif amenity in {"hospital","clinic","school","college","university","restaurant","cafe","pharmacy","bank","post_office","community_centre"}:
+        category,score=amenity,3
+    else:
+        return
+    names={t.get(k,"").strip() for k in ("name","name:zh","name:zh-Hans","official_name","short_name")}
+    names.update(part.strip() for part in t.get("alt_name","").split(";"))
+    for name in sorted(names):
+        if 2<=len(name)<=60:
+            yield name,score,category
+
+
 def parse_osm(root):
     if root.tag != "osm":
         raise ValueError("输入不是 OSM XML")
@@ -104,36 +145,13 @@ def parse_osm(root):
             ]
         if not geom:
             continue
-        tourism = t.get("tourism")
-        if (
-            tourism
-            in ("attraction", "museum", "viewpoint", "gallery", "zoo", "theme_park")
-            or t.get("leisure") == "park"
-            or t.get("historic")
-        ):
-            score = (
-                5
-                if tourism == "viewpoint" and obj.tag == "node"
-                else 4
-                if tourism
-                else 3
-            )
-            center = tuple(sum(v) / len(geom) for v in zip(*geom))
-            for name in {t.get("name", ""), t.get("name:zh", "")}:
-                if len(name) >= 2:
-                    names[name].append(
-                        (
-                            score,
-                            obj.tag,
-                            ident,
-                            center,
-                            tourism or t.get("leisure") or t.get("historic"),
-                        )
-                    )
+        center = tuple(sum(v) / len(geom) for v in zip(*geom))
+        for name, score, category in poi_names(t, obj.tag):
+            names[name].append((score, obj.tag, ident, center, category))
     return nodes, graph, names
 
 
-def match(diary, names):
+def match(diary, names, *, ambiguities=None):
     hits = []
     pos = 0
     by_first = defaultdict(list)
@@ -148,12 +166,27 @@ def match(diary, names):
             continue
         key = max(options, key=len)
         ranked = sorted(names[key], key=lambda x: (-x[0], x[2]))
+        suffix = diary[pos+len(key):]
+        wants_station = suffix.startswith(("公交站","公交车站","地铁站","车站","火车站")) or key.endswith(("公交站","公交站点"))
+        wants_residence = suffix.startswith(("小区","住宅区","住宅小区","社区")) or key.endswith(("小区","住宅区","住宅小区"))
+        if wants_station:
+            ranked = [v for v in ranked if v[4] in ("bus_stop","transport_station")]
+        elif wants_residence:
+            ranked = [v for v in ranked if v[4] in ("residential","user_pin")]
+        elif suffix.startswith(("步行街","街道","道路")) or diary[max(0,pos-2):pos].endswith(("沿","沿着")):
+            ranked = [v for v in ranked if v[4] not in ("bus_stop","transport_station")]
+        if not ranked:
+            pos += len(key)
+            continue
         source = ranked[0]
         if any(v[0] == source[0] and meters(v[3], source[3]) > 150 for v in ranked[1:]):
-            raise ValueError(
-                f"地图里有多个相隔较远的「{key}」，请缩小区域或使用完整地名"
-            )
-        if not hits or hits[-1][0] != key:
+            if ambiguities is None:
+                raise ValueError(f"地图里有多个相隔较远的「{key}」，请缩小区域或使用完整地名")
+            if key not in ambiguities:
+                ambiguities.append(key)
+            pos += len(key)
+            continue
+        if not hits or (hits[-1][0]!=key and hits[-1][1][1:3]!=source[1:3]):
             hits.append((key, source))
         pos += len(key)
     return hits
@@ -181,18 +214,51 @@ def shortest(g, nodes, a, b):
     raise ValueError("两个景点之间没有连通的步行路径，未使用直线回退")
 
 
-def plan_diary(diary: str, osm_xml: str) -> dict:
+def plan_diary(diary: str, osm_xml: str, *, matched=None) -> dict:
     """Match mapped attractions then route on actual pedestrian edges; no external clients."""
-    nodes, g, names = parse_osm(ET.fromstring(osm_xml))
-    hits = match(diary, names)
+    nodes, g, names = parse_osm(ET.fromstring(osm_xml) if isinstance(osm_xml, str) else osm_xml)
+    hits = matched if matched is not None else match(diary, names)
     if len(hits) < 2:
         raise ValueError("至少要有两个能在本地地图字典里确认的景点")
     if not g:
         raise ValueError("地图没有可步行路网")
     stops = []
+    road_ids = {hit[1][2] for hit in hits if hit[1][1] == "road"}
+    road_nodes = defaultdict(set)
+    if road_ids:
+        for origin, edges in g.items():
+            for dest, (_, _, wayid) in edges.items():
+                if wayid in road_ids:
+                    road_nodes[wayid].update((origin, dest))
     for name, (_, kind, id, center, category) in hits:
-        nearest = min(g, key=lambda n: meters(nodes[n], center))
+        if kind == "road":
+            choices = road_nodes[id]
+            if not choices:
+                raise ValueError(f"「{name}」所选路段没有连通的可步行节点，请选其他路段。")
+            nearest = min(choices, key=lambda n: (meters(nodes[n], center), n))
+        else:
+            nearest = min(g, key=lambda n: (meters(nodes[n], center), n))
+        if (stops and kind in ("way", "relation") and stops[-1]["osm_kind"] in ("way", "relation")
+                and nearest == stops[-1]["route_node"] and id != stops[-1]["osm_id"]):
+            # Large adjacent areas can share the nearest crossing; use a different
+            # nearby, connected node when their mapped centers are genuinely distinct.
+            if meters(stops[-1]["location"], center) >= 15:
+                options = sorted(
+                    ((meters(nodes[n], center), n) for n in g
+                     if n != nearest and meters(nodes[n], nodes[nearest]) <= 110),
+                )[:12]
+                for delta, other in options:
+                    if delta > 110 or meters(nodes[other],nodes[nearest]) < 9:
+                        continue
+                    try:
+                        shortest(g, nodes, nearest, other)
+                    except ValueError:
+                        continue
+                    nearest = other
+                    break
         gap = meters(nodes[nearest], center)
+        if kind=="pin" and gap>85:
+            raise ValueError(f"「{name}」离最近可步行道路 {gap:.0f} 米，请把选点移到门口附近的道路。")
         if gap > 150:
             raise ValueError(
                 f"「{name}」距离最近可步行路网 {gap:.0f} 米，请检查地图范围"

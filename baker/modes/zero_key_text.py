@@ -1,5 +1,6 @@
 """Zero-key diary mode: OSM names, local pedestrian routing, standard Godot replay."""
 
+import gzip
 from pathlib import Path
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -10,6 +11,7 @@ from ..core.gridifier import osm_to_grid
 from ..core.schema import Stop, Waypoint
 from ..core.tiling import slice_around_path
 from ..zero_key import plan_diary
+from ..city_pack import read_city_pack
 
 WEST_LAKE_BBOX = (120.1370, 30.2255, 120.1760, 30.2600)
 MAX_XML_BYTES = 32 * 1024 * 1024
@@ -42,7 +44,9 @@ def _download_bbox(city, bbox):
 
 def _read_osm(osm_file=None, city="", bbox=None):
     if osm_file:
-        with Path(osm_file).open("rb") as stream:
+        cache = Path(osm_file)
+        opener = gzip.open if cache.suffix == ".gz" else open
+        with opener(cache, "rb") as stream:
             data = stream.read(MAX_XML_BYTES + 1)
     else:
         west, south, east, north = _download_bbox(city, bbox)
@@ -61,18 +65,26 @@ def _read_osm(osm_file=None, city="", bbox=None):
 
 
 class ZeroKeyTextMode(BaseMode):
-    def __init__(self, name, diary, config, *, city="", osm_file=None, bbox=None):
+    def __init__(self, name, diary, config, *, city="", osm_file=None, bbox=None, city_pack=None, matched=None):
         super().__init__(name, config)
         self.diary, self.city, self.osm_file, self.bbox = diary, city, osm_file, bbox
+        self.city_pack = city_pack
+        self.matched = matched
 
     def run(self):
         try:
-            xml = _read_osm(self.osm_file, self.city, self.bbox)
-            plan = plan_diary(self.diary, xml)
+            if self.city_pack:
+                root, matched = read_city_pack(self.city_pack, self.diary, self.matched)
+                plan = plan_diary(self.diary, root, matched=matched)
+                xml = ET.tostring(root, encoding="unicode")
+            else:
+                xml = _read_osm(self.osm_file, self.city, self.bbox)
+                plan = plan_diary(self.diary, xml, matched=self.matched)
             parsed = parse_overpass(parse_osm_api_xml(xml))
         except (OSError, ValueError, ET.ParseError) as exc:
             raise ZeroKeyError(str(exc)) from exc
 
+        self.diary_plan = plan
         p = self.payload
         p.meta.title = " → ".join(s["name"] for s in plan["stops"])
         p.meta.raw_text = self.diary

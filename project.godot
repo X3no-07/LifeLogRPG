@@ -10,7 +10,7 @@ config_version=5
 
 [application]
 
-config/name="Life Log RPG"
+config/name="LifeLog RPG · 路线日记"
 config/description="A pixel RPG that re-enacts your real-life journal entries as a GBA-style top-down stage play."
 run/main_scene="res://scenes/launcher.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
@@ -24,8 +24,9 @@ gdscript/warnings/treat_warnings_as_errors=false
 [display]
 
 window/size/viewport_width=1280
-window/size/viewport_height=720
-window/stretch/mode="canvas_items"
+window/size/viewport_height=782
+window/stretch/mode="viewport"
+window/stretch/aspect="keep"
 
 [input]
 

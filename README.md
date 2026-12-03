@@ -87,3 +87,9 @@ godot --path . --log=res://saved_logs/hangzhou_zero_key.json
 输出是原有 Godot 播放器能读的 JSON 和像素底图 PNG；不包含 Tinyworlds 斜视实验、
 公交规划、真实 GPS 轨迹或实地通行验证。路线接到景点附近的道路节点，不保证命中入口。
 地图数据 © OpenStreetMap contributors（https://www.openstreetmap.org/copyright）。
+
+## 零 Key 桌面路线版
+
+当前桌面入口使用本地 OSM 数据。输入日记后先确认地点，并可修改每站到下一站的出行方式；缺省为步行。骑行和开车走各自的路网，开车超过 2 公里时展示沿路范围。公交、地铁、火车按离线数据中的有向站序匹配，换乘站须明确写出，不提供实时时刻表或自动换乘查询。
+
+离线地图由发行包提供，开发时放在 `data/`，Windows 便携包中放在 `runtime/data/`。上海站序可用 `PYTHONPATH=. python tools/make_transit_index.py shanghai.pbf shanghai-transit.json` 从同一份 OSM 提取包生成（需 Python osmium）。地图数据 © OpenStreetMap contributors；济宁建筑另用 Overture Maps 和 CNBH-10m，发行包内附来源说明。Windows 导出请先安装对应版本的 Godot 导出模板。

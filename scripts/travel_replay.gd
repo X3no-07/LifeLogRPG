@@ -1,0 +1,137 @@
+extends Node2D
+signal return_requested
+const MAP = preload("res://scenes/diary_replay.tscn")
+const CLOCK = preload("res://scripts/playback.gd")
+const MODES := {"walking":"步行","bicycling":"骑车","driving":"开车","bus":"公交","subway":"地铁","train":"火车"}
+var replay_path: String
+var duration: float
+var legs: Array
+var font: SystemFont
+var clock: Node
+var stage := -1
+var map_replay: Node
+var slider: HSlider
+var pause_button: Button
+var speed_button: Button
+var label: Label
+
+func _ready() -> void:
+    var payload: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(replay_path))
+    legs=payload["legs"]
+    duration=float(payload["duration"])
+    font=SystemFont.new()
+    font.font_names=PackedStringArray(["Microsoft YaHei UI","Noto Sans CJK SC","Noto Sans CJK JP","Segoe UI"])
+    clock=CLOCK.new()
+    add_child(clock)
+    clock.setup(duration,0.25,8.0,1.0)
+    _controls()
+    clock.start()
+    _present()
+
+func _process(dt:float) -> void:
+    clock.update(dt)
+    _present()
+
+func _present() -> void:
+    var now:float=clock.current_time
+    var i:=0
+    while i+1<legs.size() and now>=float(legs[i]["t1"]): i+=1
+    var leg:Dictionary=legs[i]
+    if stage!=i:
+        stage=i
+        if is_instance_valid(map_replay):
+            remove_child(map_replay)
+            map_replay.queue_free()
+            map_replay=null
+        if leg["kind"]=="map":
+            map_replay=MAP.instantiate()
+            map_replay.replay_path=replay_path.get_base_dir().path_join(leg["scene"])
+            map_replay.external_clock=true
+            map_replay.travel_mode=str(leg["mode"])
+            map_replay.stage_caption="%d/%d · %s" % [i+1,legs.size(),("道路走廊" if leg.get("buffer",false) else "路线回放")]
+            add_child(map_replay)
+    if is_instance_valid(map_replay):
+        map_replay.travel_tick(clampf(now-float(leg["t0"]),0,float(leg["t1"])-float(leg["t0"])),clock.is_playing)
+    slider.set_value_no_signal(now)
+    pause_button.text="暂停" if clock.is_playing else "播放"
+    speed_button.text="×%.2f" % clock.play_speed
+    label.text="%05.1f / %.1f 秒" % [now,duration]
+    queue_redraw()
+
+func _draw() -> void:
+    if stage<0 or legs[stage]["kind"]!="transit": return
+    var l:Dictionary=legs[stage]
+    var t:=clampf((float(clock.current_time)-float(l["t0"]))/(float(l["t1"])-float(l["t0"])),0,1)
+    var text:String=MODES.get(l["mode"],"公共交通")
+    var fade:=clampf(minf(t,1-t)*18.0,.0,1.0)
+    draw_rect(Rect2(0,0,1280,782),Color("#0b151c"))
+    draw_rect(Rect2(116,122,1048,504),Color("#13272d") * Color(fade*.65+.35,fade*.65+.35,fade*.65+.35))
+    draw_string(font,Vector2(164,191),"LIFELOG RPG   /   0 KEY     ·     %d/%d" % [stage+1,legs.size()],HORIZONTAL_ALIGNMENT_LEFT,-1,19,Color("#a0c4bd"))
+    draw_string(font,Vector2(164,274),"%s  %s" % [text,str(l["line"]).substr(0,32)],HORIZONTAL_ALIGNMENT_LEFT,-1,47,Color("#f5e4b6"))
+    draw_string(font,Vector2(164,339),"%s  →  %s" % [str(l["start"]).substr(0,18),str(l["end"]).substr(0,18)],HORIZONTAL_ALIGNMENT_LEFT,-1,31,Color.WHITE)
+    for j in range(6):
+        for k in range(4):
+            var p:=Vector2(169+j*159,386+k*40)
+            draw_rect(Rect2(p,Vector2(96,22)),Color("#1a3539"))
+    draw_line(Vector2(161,526),Vector2(1116,526),Color("#5b7776"),4)
+    var cx:=lerpf(175,910,t)
+    draw_rect(Rect2(cx,458,158,55),Color("#c79453"))
+    draw_rect(Rect2(cx+4,464,149,32),Color("#4c747a"))
+    for n in range(5):
+        draw_rect(Rect2(cx+12+n*26,470,18,15),Color("#a6cbd0"))
+    draw_rect(Rect2(cx+18,506,26,14),Color("#0b151c"))
+    draw_rect(Rect2(cx+116,506,26,14),Color("#0b151c"))
+    draw_string(font,Vector2(164,588),"OSM 站序匹配 · 中间不绘制路线 · 不含班次或实时耗时",HORIZONTAL_ALIGNMENT_LEFT,-1,19,Color("#b8cdc6"))
+
+func _controls() -> void:
+    var layer:=CanvasLayer.new()
+    layer.layer=20
+    add_child(layer)
+    var bar:=ColorRect.new()
+    bar.position=Vector2(24,694); bar.size=Vector2(1232,73); bar.color=Color("#11242e")
+    layer.add_child(bar)
+    pause_button=_button(layer,"暂停",Vector2(44,708),Vector2(86,43),_toggle)
+    _button(layer,"重播",Vector2(139,708),Vector2(78,43),func(): clock.reset(); _present())
+    speed_button=_button(layer,"×1",Vector2(227,708),Vector2(78,43),func():
+        clock.set_speed(.25 if clock.play_speed>=8 else clock.play_speed*2))
+    _button(layer,"返回路线",Vector2(1138,708),Vector2(118,43),func(): return_requested.emit())
+    slider=HSlider.new()
+    slider.position=Vector2(320,708); slider.size=Vector2(650,31)
+    slider.max_value=duration; slider.step=.01
+    slider.value_changed.connect(func(t:float): clock.seek_to(t); _present())
+    layer.add_child(slider)
+    var attr:=Label.new()
+    attr.position=Vector2(320,738)
+    attr.text="© OpenStreetMap contributors · 离线路网 · 地图来源见画面左上"
+    attr.add_theme_font_override("font",font)
+    attr.add_theme_font_size_override("font_size",13)
+    layer.add_child(attr)
+    label=Label.new()
+    label.position=Vector2(988,713)
+    label.add_theme_font_override("font",font)
+    label.add_theme_font_size_override("font_size",17)
+    layer.add_child(label)
+
+func _button(layer:CanvasLayer,caption:String,p:Vector2,s:Vector2,action:Callable) -> Button:
+    var button:=Button.new()
+    button.text=caption; button.position=p; button.size=s
+    button.add_theme_font_override("font",font)
+    button.add_theme_font_size_override("font_size",17)
+    button.pressed.connect(action)
+    layer.add_child(button)
+    return button
+
+func _toggle() -> void:
+    if clock.is_finished(): clock.reset()
+    else: clock.toggle()
+
+func _unhandled_key_input(event:InputEvent) -> void:
+    if event is InputEventKey and event.pressed and not event.echo:
+        match event.keycode:
+            KEY_ESCAPE: return_requested.emit()
+            KEY_SPACE: _toggle()
+            KEY_R: clock.reset()
+            KEY_RIGHT: clock.seek_to(clock.current_time+3)
+            KEY_LEFT: clock.seek_to(clock.current_time-3)
+            KEY_UP: clock.set_speed(clock.play_speed*2)
+            KEY_DOWN: clock.set_speed(clock.play_speed*.5)

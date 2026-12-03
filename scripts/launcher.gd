@@ -1,256 +1,167 @@
 extends "res://scripts/launcher_ui.gd"
-
-const ReplayScene := preload("res://scenes/main.tscn")
-const LAST_REPLAY_PATH := "user://last-replay.txt"
-const DEVELOPMENT_SAMPLE := "res://saved_logs/log_wangfujing_art.json"
-const BUNDLED_SAMPLE := "res://saved_logs/log_coords_route.json"
+const TravelScene := preload("res://scripts/travel_replay.gd")
+const ReplayScene := preload("res://scenes/diary_replay.tscn")
 const START_WORKER := "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('baker.launcher_worker',run_name='__main__',alter_sys=True)"
-const READ_KEYS := "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('baker.local_keys',run_name='__main__',alter_sys=True)"
-const LOCAL_KEYS := "user://local-keys.dpapi"
 const BAKE_TIMEOUT_SECONDS := 180
-const BAKE_STAGES := {
-    "extract": "解析日记",
-    "lookup": "查找地点",
-    "route": "查询路线",
-    "map": "下载 OpenStreetMap 路网",
-    "nearby": "查询沿途地点",
-    "build": "整理路线和地图",
-    "story": "生成回放文案",
-    "render": "绘制像素地图",
-}
-
+const BAKE_STAGES := {"map":"在离线地图里找景点、计算路线", "render":"绘制斜视像素地图"}
 var _replay_scene: Node
-var _last_replay := ""
 var _job_dir := ""
 var _worker_pid := -1
 var _worker_timer: Timer
 var _worker_started_msec := 0
 var _elapsed_seconds := -1
 var _stage_label := ""
-var _search_timer: Timer
-var _search_field := -1
-var _search_text := ""
-var _search_pid := -1
-var _search_dir := ""
-var _search_started := 0
-
+var _op := ""
+var _draft := ""
+var _route_city := ""
+var _duration := 30.0
+const PINS_PATH := "user://saved-places.json"
+var _saved_pins: Dictionary = {}
+var _temporary_pins: Array = []
 
 func _ready() -> void:
-    if _start_in_replay():
-        get_tree().call_deferred("change_scene_to_packed", ReplayScene)
-        return
-
     super._ready()
-    run_requested.connect(_generate)
-    sample_requested.connect(_open_sample)
-    replay_requested.connect(_open_last_replay)
+    run_requested.connect(_preview)
+    search_requested.connect(_search)
+    review_approved.connect(_confirmed)
+    pin_map_requested.connect(_make_pin_map)
+    pin_added.connect(_accept_pin)
+    if FileAccess.file_exists(PINS_PATH):
+        var decoded:Variant=JSON.parse_string(FileAccess.get_file_as_string(PINS_PATH))
+        if decoded is Dictionary:
+            _saved_pins=decoded
     cancel_requested.connect(_cancel_worker)
-    place_search_requested.connect(_queue_place_search)
-    _restore_local_keys()
-
-    _worker_timer = Timer.new()
-    _worker_timer.wait_time = 0.25
+    _worker_timer=Timer.new()
+    _worker_timer.wait_time=.15
     _worker_timer.timeout.connect(_check_worker)
     add_child(_worker_timer)
-    _search_timer = Timer.new()
-    _search_timer.timeout.connect(_poll_place_search)
-    add_child(_search_timer)
-
-    if FileAccess.file_exists(LAST_REPLAY_PATH):
-        _last_replay = FileAccess.get_file_as_string(LAST_REPLAY_PATH).strip_edges()
-    set_replay_available(not _last_replay.is_empty() and FileAccess.file_exists(_last_replay))
-
-
-func _restore_local_keys() -> void:
-    var runtime := OS.get_executable_path().get_base_dir().path_join("runtime")
-    if not FileAccess.file_exists(runtime.path_join("remember-local-keys")) or not FileAccess.file_exists(LOCAL_KEYS):
-        return
-    var output := []
-    if OS.execute(runtime.path_join("python/python.exe"),
-            ["-B", "-X", "utf8", "-c", READ_KEYS, runtime, ProjectSettings.globalize_path(LOCAL_KEYS)], output) != 0 or output.is_empty():
-        return
-    var keys: Variant = JSON.parse_string(output[0])
-    if keys is Dictionary:
-        _amap.text = str(keys.get("amap_key", ""))
-        _deepseek.text = str(keys.get("deepseek_key", ""))
-
-
-func _start_in_replay() -> bool:
-    if not OS.get_environment("LIFELOG_JSON").is_empty():
-        return true
-    for argument in OS.get_cmdline_args():
-        if argument.begins_with("--log="):
-            return true
-    return OS.has_feature("editor") and DisplayServer.get_name() == "headless"
-
-
-func _open_sample() -> void:
-    var sample := OS.get_executable_path().get_base_dir().path_join("sample/route.json")
-    if not FileAccess.file_exists(sample):
-        sample = DEVELOPMENT_SAMPLE if FileAccess.file_exists(DEVELOPMENT_SAMPLE) else BUNDLED_SAMPLE
-    _open_replay(sample)
-
-
-func _open_last_replay() -> void:
-    if not _last_replay.is_empty():
-        _open_replay(_last_replay)
-
 
 func _open_replay(path: String) -> void:
-    if is_instance_valid(_replay_scene):
-        return
-    if not FileAccess.file_exists(path):
-        show_status("回放文件已移动或删除。请重新生成。", true)
-        return
-    _replay_scene = ReplayScene.instantiate()
-    _replay_scene.set("log_path", path)
-    _replay_scene.set("launcher_managed", true)
-    _replay_scene.connect("return_requested", _close_replay)
+    if is_instance_valid(_replay_scene): return
+    _replay_scene=TravelScene.new() if path.get_file()=="travel.json" else ReplayScene.instantiate()
+    _replay_scene.replay_path=path
+    _replay_scene.return_requested.connect(_close_replay)
     hide()
     add_sibling(_replay_scene)
-
+    print("REPLAY_READY ",path)
 
 func _close_replay() -> void:
     _replay_scene.queue_free()
-    _replay_scene = null
+    _replay_scene=null
     show()
+    if review.visible: route_list.grab_focus()
+    else: diary.grab_focus()
 
+func _preview(input:String,duration:float,city_name:String) -> void:
+    _draft=input
+    _route_city=city_name
+    _duration=duration
+    _temporary_pins.clear()
+    _run_job("preview")
 
-func _generate(mode: String, input: String, duration: float, amap_key: String, deepseek_key: String, city: String) -> void:
-    if _worker_pid != -1:
-        return
-    _stop_place_search()
-    var packaged_root := OS.get_executable_path().get_base_dir().path_join("runtime")
-    var worker_root := packaged_root
-    var python := worker_root.path_join("python/pythonw.exe")
-    if OS.has_feature("editor") and not FileAccess.file_exists(python):
-        worker_root = ProjectSettings.globalize_path("res://")
-        python = OS.get_environment("LIFELOG_PYTHON")
-        if python.is_empty():
-            python = "pythonw.exe" if OS.get_name() == "Windows" else "python3"
+func _search(query:String) -> void:
+    _run_job("search",{"query":query})
+
+func _confirmed(selected:Array) -> void:
+    _run_job("bake",{"stops":selected})
+
+func _make_pin_map(focus:Dictionary) -> void:
+    var params:Dictionary={}
+    if focus.has("lon") and focus.has("lat"):
+        params={"lon":focus["lon"],"lat":focus["lat"],"focus_name":focus.get("name","")}
+    _run_job("pin_map",params)
+
+func _pins_for_city() -> Array:
+    var known:Variant=_saved_pins.get(_route_city,[])
+    var merged:Array=known.duplicate(true) if known is Array else []
+    for temporary in _temporary_pins:
+        merged=merged.filter(func(old): return old is Dictionary and old.get("name")!=temporary.get("name"))
+        merged.append(temporary)
+    return merged
+
+func _accept_pin(point:Dictionary,remember:bool) -> void:
+    var fallback_message:=""
+    if remember:
+        var old:Variant=_saved_pins.get(_route_city,[])
+        var items:Array=old.duplicate(true) if old is Array else []
+        items=items.filter(func(x): return x is Dictionary and x.get("name")!=point["name"])
+        if items.size()<150:
+            items.append(point.duplicate(true))
+            var updated:=_saved_pins.duplicate(true)
+            updated[_route_city]=items
+            var tmp:=PINS_PATH+".tmp"
+            var file:=FileAccess.open(tmp,FileAccess.WRITE)
+            if file:
+                file.store_string(JSON.stringify(updated))
+                file.close()
+                if DirAccess.rename_absolute(tmp,PINS_PATH)==OK:
+                    _saved_pins=updated
+                else:
+                    fallback_message="已加入本次路线，没能保存为常用地点。"
+            else:
+                fallback_message="已加入本次路线，没能保存为常用地点。"
+        else:
+            fallback_message="常用地点已满；新点仅用于本次路线。"
+    if not remember or not fallback_message.is_empty():
+        _temporary_pins.append(point.duplicate(true))
+    add_pin_to_route(point)
+    if not fallback_message.is_empty():
+        review_status(fallback_message,true)
+    elif remember:
+        review_status("已加入路线并保存在本机。")
+    else:
+        review_status("已加入本次路线，未保存为常用地点。")
+
+func _job_status(message:String,error:bool=false) -> void:
+    if review.visible: review_status(message,error)
+    else: show_status(message,error)
+
+func _run_job(op:String, extra:Dictionary={}) -> void:
+    if _worker_pid != -1: return
+    var worker_root:=OS.get_executable_path().get_base_dir().path_join("runtime")
+    var python:=worker_root.path_join("python/pythonw.exe")
+    if OS.has_feature("editor") or OS.get_name()=="Linux":
+        var demo_root:=OS.get_environment("LIFELOG_DEMO_RUNTIME")
+        if not demo_root.is_empty():
+            worker_root=demo_root
+        else:
+            worker_root=ProjectSettings.globalize_path("res://")
+        python=OS.get_environment("LIFELOG_PYTHON")
+        if python.is_empty(): python="python3"
     elif not FileAccess.file_exists(python):
-        show_status("没有找到随附的 Python。请将 EXE 和 runtime 文件夹放在一起。", true)
+        _job_status("没有找到随附的运行组件，请完整解压整个 ZIP。",true)
         return
-
     var job_name := "%d-%d-%08x" % [int(Time.get_unix_time_from_system()), Time.get_ticks_usec(), randi()]
     _job_dir = ProjectSettings.globalize_path("user://bakes/" + job_name).replace("\\", "/")
     var output_dir := _job_dir.path_join("output")
     if DirAccess.make_dir_recursive_absolute(output_dir) != OK:
-        show_status("无法创建回放目录。请检查磁盘空间和当前账户的写入权限。", true)
+        _job_status("无法创建回放目录。请检查磁盘空间和当前账户的写入权限。", true)
         return
     var request_path := _job_dir.path_join("request.json")
     var request := FileAccess.open(request_path, FileAccess.WRITE)
     if request == null:
-        show_status("无法写入生成请求。请检查当前账户的写入权限。", true)
+        _job_status("无法写入生成请求。请检查当前账户的写入权限。", true)
         return
-    request.store_string(JSON.stringify({
-        "mode": mode,
-        "input": input,
-        "duration": duration,
-        "output_dir": output_dir,
-        "amap_key": amap_key,
-        "deepseek_key": deepseek_key,
-        "city": city,
-        "selected_places": selected_route_places(),
-    }))
+    var payload:Dictionary={"action":op,"duration":_duration,"output_dir":output_dir,"city":_route_city}
+    if op in ["preview","bake"]: payload["input"]=_draft
+    if op!="pin_map": payload["pins"]=_pins_for_city()
+    payload.merge(extra,true)
+    request.store_string(JSON.stringify(payload))
     request.close()
 
     var args := PackedStringArray(["-B", "-X", "utf8", "-c", START_WORKER, worker_root, request_path])
-    if FileAccess.file_exists(packaged_root.path_join("remember-local-keys")):
-        args.append(ProjectSettings.globalize_path(LOCAL_KEYS))
     _worker_pid = OS.create_process(python, args)
     if _worker_pid == -1:
         DirAccess.remove_absolute(request_path)
-        show_status("无法启动 Python。请检查 runtime 文件夹或开发环境的 Python 路径。", true)
+        _job_status("无法启动 Python。请检查 runtime 文件夹或开发环境的 Python 路径。", true)
         return
+    _op=op
     set_busy(true)
     _worker_started_msec = Time.get_ticks_msec()
     _elapsed_seconds = 0
-    _stage_label = "启动生成程序"
-    show_status("%s · 已用 0 秒" % _stage_label)
+    _stage_label = "读取本地地图" if op!="bake" else "计算已确认路线"
+    _job_status("%s · 已用 0 秒" % _stage_label)
     _worker_timer.start()
-
-
-func _queue_place_search(index: int, query: String) -> void:
-    _stop_place_search()
-    show_place_choices(-1, [], "")
-    if not is_instance_valid(_search_timer) or index < 0 or query.length() < 2 or _busy:
-        return
-    if _amap.text.strip_edges().is_empty():
-        show_place_choices(index, [], "填写高德 Web 服务 Key 后即可搜索。")
-        return
-    _search_field = index
-    _search_text = query
-    _search_timer.start(0.35)
-
-
-func _poll_place_search() -> void:
-    if _search_pid == -1:
-        _launch_place_search()
-        return
-    var result_path := _search_dir.path_join("result.json")
-    if FileAccess.file_exists(result_path):
-        var result: Variant = JSON.parse_string(FileAccess.get_file_as_string(result_path))
-        var index := _search_field
-        _stop_place_search(false)
-        if result is Dictionary and result.get("ok", false):
-            var choices: Array = result.get("choices", [])
-            var label := "选择起点" if index == 0 else "选择终点"
-            if choices.is_empty():
-                label = "高德没有返回可定位的候选。试试简称、附近地标或门牌号。"
-            show_place_choices(index, choices, label)
-        else:
-            show_place_choices(index, [], str(result.get("message", "地点查询失败。")) if result is Dictionary else "地点查询失败。")
-    elif not OS.is_process_running(_search_pid) or Time.get_ticks_msec() - _search_started > 10000:
-        _stop_place_search()
-        show_place_choices(-1, [], "地点搜索超时或提前结束，可以修改关键词再试。")
-
-
-func _launch_place_search() -> void:
-    var packaged_root := OS.get_executable_path().get_base_dir().path_join("runtime")
-    var worker_root := packaged_root
-    var python := worker_root.path_join("python/pythonw.exe")
-    if OS.has_feature("editor"):
-        worker_root = ProjectSettings.globalize_path("res://")
-        python = OS.get_environment("LIFELOG_PYTHON")
-    _search_dir = ProjectSettings.globalize_path("user://place-search/%d-%08x" % [Time.get_ticks_usec(), randi()])
-    var request_path := _search_dir.path_join("request.json")
-    if DirAccess.make_dir_recursive_absolute(_search_dir) == OK:
-        var file := FileAccess.open(request_path, FileAccess.WRITE)
-        if file != null:
-            file.store_string(JSON.stringify({
-                "mode": "suggest", "query": _search_text, "city": _city.text.strip_edges(),
-                "amap_key": _amap.text.strip_edges(), "deepseek_key": _deepseek.text.strip_edges(),
-            }))
-            file.close()
-            var args := PackedStringArray(["-B", "-X", "utf8", "-c", START_WORKER, worker_root, request_path])
-            if FileAccess.file_exists(packaged_root.path_join("remember-local-keys")):
-                args.append(ProjectSettings.globalize_path(LOCAL_KEYS))
-            if not python.is_empty():
-                _search_pid = OS.create_process(python, args)
-    if _search_pid == -1:
-        _stop_place_search()
-        show_place_choices(-1, [], "无法启动地点搜索。请检查 runtime 文件夹。")
-        return
-    _search_started = Time.get_ticks_msec()
-    show_place_choices(_search_field, [], "正在搜索地点…")
-    _search_timer.start(0.12)
-
-
-func _stop_place_search(kill_process: bool = true) -> void:
-    if is_instance_valid(_search_timer):
-        _search_timer.stop()
-    if kill_process and _search_pid != -1 and OS.is_process_running(_search_pid):
-        OS.kill(_search_pid)
-    _search_pid = -1
-    _search_field = -1
-    if not _search_dir.is_empty():
-        for filename in ["request.json", "result.json", "result.json.tmp"]:
-            var path := _search_dir.path_join(filename)
-            if FileAccess.file_exists(path):
-                DirAccess.remove_absolute(path)
-        DirAccess.remove_absolute(_search_dir)
-        _search_dir = ""
 
 
 func _check_worker() -> void:
@@ -260,7 +171,8 @@ func _check_worker() -> void:
         _finish_worker(result)
         return
     if not OS.is_process_running(_worker_pid):
-        _finish_worker(null)
+        var final_result: Variant = JSON.parse_string(FileAccess.get_file_as_string(result_path)) if FileAccess.file_exists(result_path) else null
+        _finish_worker(final_result)
         return
 
     var progress_path := _job_dir.path_join("progress.json")
@@ -273,11 +185,11 @@ func _check_worker() -> void:
     if elapsed >= BAKE_TIMEOUT_SECONDS:
         _stop_worker()
         _clear_worker()
-        show_status("生成超过 %d 秒，已停止。最后一步是「%s」。可以检查网络后重试。" % [BAKE_TIMEOUT_SECONDS, stage], true)
+        _job_status("生成超过 %d 秒，已停止。最后一步是「%s」。可缩短路线后再试。" % [BAKE_TIMEOUT_SECONDS, stage], true)
     elif elapsed != _elapsed_seconds or stage != _stage_label:
         _elapsed_seconds = elapsed
         _stage_label = stage
-        show_status("%s · 已用 %d 秒" % [_stage_label, _elapsed_seconds])
+        _job_status("%s · 已用 %d 秒" % [_stage_label, _elapsed_seconds])
 
 
 func _cancel_worker() -> void:
@@ -285,7 +197,7 @@ func _cancel_worker() -> void:
         return
     _stop_worker()
     _clear_worker()
-    show_status("已取消生成，可以修改输入后重试。")
+    _job_status("已取消任务，可以修改输入后重试。")
 
 
 func _stop_worker() -> void:
@@ -309,28 +221,36 @@ func _clear_worker() -> void:
 func _finish_worker(result: Variant) -> void:
     _clear_worker()
     if not result is Dictionary:
-        show_status("生成程序提前退出。请确认 runtime 文件完整后重试。", true)
+        _job_status("生成程序提前退出。请确认 runtime 文件完整后重试。", true)
         return
     if not bool(result.get("ok", false)):
-        show_status(str(result.get("message", "生成失败，请检查输入。")), true)
+        _job_status(str(result.get("message", "生成失败，请检查输入。")), true)
         return
 
+    if _op=="preview":
+        show_status("")
+        show_review(result)
+        return
+    if _op=="search":
+        show_found(result)
+        return
+    if _op=="pin_map":
+        var map_path:=str(result.get("map_path","")).replace("\\","/").simplify_path()
+        if map_path.get_base_dir()!=_job_dir.path_join("output") or not FileAccess.file_exists(map_path):
+            _job_status("无法读取地图预览。",true)
+            return
+        result["map_path"]=map_path
+        show_pin_map(result)
+        return
     var path := str(result.get("log_path", "")).replace("\\", "/").simplify_path()
     if path.get_base_dir() != _job_dir.path_join("output") or not FileAccess.file_exists(path):
         show_status("生成的回放文件无法读取。", true)
         return
-    _last_replay = path
-    var last := FileAccess.open(LAST_REPLAY_PATH, FileAccess.WRITE)
-    if last:
-        last.store_string(path)
-        last.close()
-    set_replay_available(true)
-    show_status("已生成回放。")
+    _job_status("已生成，返回后可继续调整路线。")
     _open_replay(path)
 
 
 func _exit_tree() -> void:
-    _stop_place_search()
     if _worker_pid != -1:
         _stop_worker()
         _remove_request()
