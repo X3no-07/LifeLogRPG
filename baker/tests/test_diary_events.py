@@ -52,3 +52,13 @@ def test_transit_terminal_still_is_separate_station_stage():
     a=stages[1]
     p,e=map_timeline(a['plan']['waypoints'],a['plan']['stops'],a['events'],d[1],locked=True)
     assert p[0]==(0,0) and p[-1]==(0,d[1]) and e[-1]['t1']==d[1]
+
+
+def test_named_dialogue_keeps_npc_name_without_adding_a_speaker_to_self():
+    from baker.diary_events import events_for_stops, render_event
+    text = '从第二食堂到图书馆。小周说：“先进去吧。”【老张】提醒：“慢一点。”我说：“好。”'
+    first, second, third = events_for_stops(text, ["第二食堂", "图书馆"])
+    assert first["speaker"] == "小周" and second["speaker"] == "老张"
+    assert "speaker" not in third
+    assert render_event(first, 2.0, 4.0)["speaker"] == "小周"
+    assert render_event(third, 4.0, 6.0)["text"] == "好。"

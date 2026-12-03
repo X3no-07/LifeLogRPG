@@ -2,6 +2,7 @@ extends Node2D
 signal return_requested
 const Lobby = preload("res://scripts/wanda_lobby.gd")
 const JournalEventHud = preload("res://scripts/journal_event_hud.gd")
+const Pixels = preload("res://scripts/pixel_transport.gd")
 const Walker = preload("res://scripts/player.gd")
 const Timeline = preload("res://scripts/playback.gd")
 const CAP = Color("#101b26")
@@ -31,6 +32,9 @@ var external_clock := false
 var travel_mode := "walking"
 var stage_caption := ""
 var travel_playing := false
+var _travel_heading := Vector2.RIGHT
+var _scene_time := 0.0
+var _npc_name := ""
 var duration: float
 var city_name: String
 var building_release: String
@@ -157,6 +161,13 @@ func _position_at(t: float) -> void:
     var f := clampf((t - float(a[2])) / maxf(0.0001, float(b[2])-float(a[2])), 0.0, 1.0)
     foot = screen_points[cached_index].lerp(screen_points[cached_index+1], f)
     var heading := screen_points[cached_index+1] - screen_points[cached_index]
+    _scene_time=t
+    _travel_heading=heading
+    _npc_name=""
+    for event in _events:
+        if event.get("kind")=="speech" and t>=float(event["t0"]) and t<float(event["t1"]):
+            _npc_name=str(event.get("speaker",""))
+            break
     _update_lobby(t)
     _sync_camera()
     player.visible = travel_mode=="walking"
@@ -279,7 +290,8 @@ func _draw() -> void:
             if name=="总校附近太白路": name="总校附近 · 太白路"
             if name=="红星校区附近府河西街": name="红星校区附近 · 府河西街"
             var size:=font.get_string_size(name,HORIZONTAL_ALIGNMENT_LEFT,-1,15)
-            var chip:=Rect2(clampf(a.x-size.x/2-7,36,1244-size.x-14),a.y-30,size.x+14,22)
+            var label_lift:=56.0 if _npc_name!="" and a.distance_to(replay_screen_position())<55.0 else 30.0
+            var chip:=Rect2(clampf(a.x-size.x/2-7,36,1244-size.x-14),a.y-label_lift,size.x+14,22)
             draw_circle(a,5.0,CAP)
             draw_circle(a,2.8,Color("#c3e1ac") if i==0 else GOLD)
             draw_rect(chip,Color(0.08,0.14,0.17,0.92))
@@ -302,27 +314,26 @@ func _draw() -> void:
     # in local view. It is after the foreground, even when the body is obscured.
     var marker := replay_screen_position()
     draw_set_transform(Vector2.ZERO)
-    var radius := 7.0 if covered else 5.5
-    draw_circle(marker, radius, CAP, false, 3.5, true)
-    draw_circle(marker, radius, ICE if covered else GOLD, false, 1.5, true)
-    if travel_mode=="bicycling" or travel_mode=="driving":
-        var vehicle_scale := _actor_world_scale * _map_view_scale
-        draw_set_transform(marker, 0.0, Vector2.ONE * vehicle_scale)
+    if travel_mode=="walking" or covered:
+        var radius := 7.0 if covered else 5.5
+        draw_circle(marker, radius, CAP, false, 3.5, true)
+        draw_circle(marker, radius, ICE if covered else GOLD, false, 1.5, true)
+    var vehicle_scale := _actor_world_scale * _map_view_scale
+    var east := _travel_heading.x>=0.0
     if travel_mode=="bicycling":
-        draw_circle(Vector2.ZERO+Vector2(-9,-4),5,Color("#183034"),false,2)
-        draw_circle(Vector2.ZERO+Vector2(9,-4),5,Color("#183034"),false,2)
-        draw_polyline(PackedVector2Array([Vector2.ZERO+Vector2(-9,-4),Vector2.ZERO+Vector2(-3,-12),Vector2.ZERO+Vector2(9,-4),Vector2.ZERO+Vector2(-9,-4)]),Color("#eef0a4"),2)
-        draw_rect(Rect2(Vector2.ZERO+Vector2(-3,-22),Vector2(7,10)),Color("#b25843"))
-        draw_rect(Rect2(Vector2.ZERO+Vector2(-3,-26),Vector2(7,5)),Color("#e7ba89"))
+        var phase := int(floor(_scene_time*7.0))%2 if _travel_heading.length_squared()>.2 else 0
+        Pixels.paint(self,Pixels.BIKE[phase],marker+Vector2(0,3),vehicle_scale*1.12,east)
     elif travel_mode=="driving":
-        draw_rect(Rect2(Vector2.ZERO+Vector2(-14,-13),Vector2(28,13)),Color("#486c76"))
-        draw_rect(Rect2(Vector2.ZERO+Vector2(-8,-20),Vector2(15,9)),Color("#a1bdc3"))
-        draw_rect(Rect2(Vector2.ZERO+Vector2(-11,-4),Vector2(6,4)),Color("#17282e"))
-        draw_rect(Rect2(Vector2.ZERO+Vector2(6,-4),Vector2(6,4)),Color("#17282e"))
-    draw_set_transform(Vector2.ZERO)
+        Pixels.paint(self,Pixels.CAR,marker+Vector2(0,3),vehicle_scale*1.15,east)
     if _room_alpha>.001:
         Lobby.paint(self,font,_room_turn,_room_alpha)
         draw_circle(Lobby.project(Lobby.ENTRY.lerp(Lobby.LINGER,_room_in),_room_turn),5.5,Color(1.,.85,.56,_room_alpha),false,1.1,true)
+    if _npc_name!="" and (_room_alpha>.65 or travel_mode=="walking"):
+        var anchor:Vector2=player.position if _room_alpha>.65 else marker
+        var side:=1.0 if anchor.x<1190.0 else -1.0
+        var gap:=maxf(13.0,40.0*vehicle_scale)
+        var npc_at:=anchor+Vector2(gap*side,3)
+        Pixels.paint(self,Pixels.person(_npc_name),npc_at,vehicle_scale*1.34,side<0)
     var headline:="万达大厅 · 室内示意" if _room_alpha>.52 else city_name+" · "+("像素回放" if stage_caption.is_empty() else stage_caption)
     var title_width:=font.get_string_size(headline,HORIZONTAL_ALIGNMENT_LEFT,-1,26).x
     draw_style_box(_pill(Color("#11242d")),Rect2(26,23,clampf(title_width+40,279,610),91))

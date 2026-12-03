@@ -139,3 +139,8 @@ python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json da
 
 运行 `python tools/prepare_laoshan_example.py --data data`，然后在启动器中选择「海大崂山校区 · 校内示例」并填入地区示例。路线是第二食堂到崂山校区图书馆，首次验证为 982 米。Windows 便携包使用同一脚本，`--data` 指向便携包下的 `runtime/data`，不会改动其他地图。
 脚本只请求公开校园范围的 [OpenStreetMap](https://www.openstreetmap.org/copyright) 数据以及校园核心的 [ESA WorldCover 2021](https://zenodo.org/records/7254221) 地表分类，不要求 Key，不上传日记。下载完成后可离线生成；卫星图层不可用时使用 OSM 地表。开发时可传入 `--osm <校园原始 XML>` 和 `--no-satellite`。绿地中的单棵树、缺少标注的楼高及立面只是画法，不是实测位置或外观。
+
+### 交通造型和对话人物
+
+汽车和自行车随路线左右转向；自行车有两帧蹬踏动作。公交、地铁、火车各有独立像素造型，但乘车仍以线路过场显示，不沿地图模拟公交或轨道。没找到可通行路线时不会切换成步行来假装成功。
+日记可写「从第二食堂步行到中国海洋大学崂山校区图书馆。小周说：“前面就是图书馆。”」；也支持用 `【姓名】说：` 显式指定 NPC。同一称呼稳定选用四套像素外观之一；台词仍是日记原文，未命名或「我说」不会新增人物。这些造型不表示真实人物外貌。

@@ -1,6 +1,7 @@
 extends Node2D
 signal return_requested
 const JournalEventHud = preload("res://scripts/journal_event_hud.gd")
+const Pixels = preload("res://scripts/pixel_transport.gd")
 const MAP = preload("res://scenes/diary_replay.tscn")
 const CLOCK = preload("res://scripts/playback.gd")
 const MODES := {"walking":"步行","bicycling":"骑车","driving":"开车","bus":"公交","subway":"地铁","train":"火车"}
@@ -21,6 +22,7 @@ var local_camera := false
 var label: Label
 
 func _ready() -> void:
+    texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
     var payload: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(replay_path))
     legs=payload["legs"]
     _events=payload.get("events",[])
@@ -91,20 +93,28 @@ func _draw() -> void:
     draw_rect(Rect2(0,0,1280,782),Color("#0b151c"))
     draw_rect(Rect2(116,122,1048,504),Color("#13272d") * Color(fade*.65+.35,fade*.65+.35,fade*.65+.35))
     draw_string(font,Vector2(164,191),"LIFELOG RPG   /   0 KEY     ·     %d/%d" % [stage+1,legs.size()],HORIZONTAL_ALIGNMENT_LEFT,-1,19,Color("#a0c4bd"))
-    draw_string(font,Vector2(164,274),"%s  %s" % [text,str(l["line"]).substr(0,32)],HORIZONTAL_ALIGNMENT_LEFT,-1,47,Color("#f5e4b6"))
-    draw_string(font,Vector2(164,339),"%s  →  %s" % [str(l["start"]).substr(0,18),str(l["end"]).substr(0,18)],HORIZONTAL_ALIGNMENT_LEFT,-1,31,Color.WHITE)
+    draw_string(font,Vector2(164,260),text,HORIZONTAL_ALIGNMENT_LEFT,-1,43,Color("#f5e4b6"))
+    var line_name:=TextLine.new()
+    line_name.add_string(str(l.get("line","")),font,22)
+    line_name.width=936
+    line_name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+    line_name.draw(get_canvas_item(),Vector2(164,289),Color("#b8cfcb"))
+    draw_string(font,Vector2(164,346),"%s  →  %s" % [str(l["start"]).substr(0,18),str(l["end"]).substr(0,18)],HORIZONTAL_ALIGNMENT_LEFT,-1,31,Color.WHITE)
     for j in range(6):
         for k in range(4):
             var p:=Vector2(169+j*159,386+k*40)
             draw_rect(Rect2(p,Vector2(96,22)),Color("#1a3539"))
-    draw_line(Vector2(161,526),Vector2(1116,526),Color("#5b7776"),4)
-    var cx:=lerpf(175,910,t)
-    draw_rect(Rect2(cx,458,158,55),Color("#c79453"))
-    draw_rect(Rect2(cx+4,464,149,32),Color("#4c747a"))
-    for n in range(5):
-        draw_rect(Rect2(cx+12+n*26,470,18,15),Color("#a6cbd0"))
-    draw_rect(Rect2(cx+18,506,26,14),Color("#0b151c"))
-    draw_rect(Rect2(cx+116,506,26,14),Color("#0b151c"))
+    if l["mode"]=="bus":
+        draw_rect(Rect2(161,521,955,24),Color("#324346"))
+        for j in range(15):
+            draw_rect(Rect2(171+63*j,535,29,2),Color("#b09666"))
+    else:
+        for j in range(38):
+            draw_rect(Rect2(163+25*j,521,5,24),Color("#5f5c55"))
+        draw_line(Vector2(161,525),Vector2(1116,525),Color("#9aa6a3"),3)
+        draw_line(Vector2(161,540),Vector2(1116,540),Color("#6d827f"),3)
+    var cx:=lerpf(275,1004,t)
+    Pixels.paint(self,Pixels.TRANSIT.get(l["mode"],Pixels.TRANSIT["bus"]),Vector2(cx,537),2.0)
     draw_string(font,Vector2(164,588),"OSM 站序匹配 · 中间不绘制路线 · 不含班次或实时耗时",HORIZONTAL_ALIGNMENT_LEFT,-1,19,Color("#b8cdc6"))
 
 func _controls() -> void:

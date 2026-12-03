@@ -5,6 +5,8 @@ from collections import Counter, defaultdict
 
 QUOTES = re.compile(r'“([^”\r\n]+)”|‘([^’\r\n]+)’|「([^」\r\n]+)」|『([^』\r\n]+)』|"([^"\r\n]+)"|＂([^＂\r\n]+)＂')
 SPEAK = re.compile(r"(?:说(?:道|了(?:一句|声)?)?|问(?:道|了(?:一句|声)?)?|回答(?:道)?|喊(?:道|了(?:一句|声)?)?|提醒(?:道)?|讲(?:道|了(?:一句|声)?)?|告诉(?:我|他|她|大家)?)\s*[，,:：]?\s*$")
+# Named NPCs require an explicit speaker marker or a short 小/老 name.
+NPC_SPEAKER = re.compile(r"(?:^|[。！？；，、]\s*)(?:【(?P<label>[^【】\s]{1,12})】|(?P<short>[小老][\u3400-\u9fff]{1,2}))\s*(?:说(?:道)?|问(?:道)?|回答(?:道)?|提醒(?:道)?)\s*[，,:：]?\s*$")
 NUM = r"(?:[0-9]{1,4}(?:\.[0-9]{1,2})?|[零〇一二两三四五六七八九十百千]+)"
 UNIT = r"(?:个?小时|钟头|分钟|秒钟?|刻钟)"
 PART = rf"(?:{NUM}个半(?:小时|钟头)|半\s*{UNIT}|{NUM}\s*{UNIT}(?:半)?)"
@@ -78,12 +80,20 @@ def events_for_stops(text,names):
         e={"kind":"stay","seconds":secs}
         if est:e["estimated"]=True
         hold.append((m.start(),e))
+    prior_quote_end=0
     for m in QUOTES.finditer(text):
-        if not SPEAK.search(masked[max(0,m.start()-35):m.start()]):
+        prefix=masked[max(prior_quote_end,m.start()-35):m.start()].lstrip()
+        prior_quote_end=m.end()
+        if not SPEAK.search(prefix):
             continue
+        named=NPC_SPEAKER.search(prefix)
+        speaker=(named["label"] or named["short"]) if named else ""
         content=next((g for g in m.groups() if g is not None),"")
         if content.strip():
-            hold.append((m.start(),{"kind":"speech","text":content,"seconds":max(2.0,min(12.0,len(content)/5.0))}))
+            event={"kind":"speech","text":content,"seconds":max(2.0,min(12.0,len(content)/5.0))}
+            if speaker not in ("","我","Me","me"):
+                event["speaker"]=speaker
+            hold.append((m.start(),event))
     for start,e in sorted(hold,key=lambda a:a[0]):
         prior=next((a for a in reversed(anchors) if a[1]<=start),None)
         if prior is None:continue # no recognized stop to attach this event
@@ -109,7 +119,7 @@ def apportion(duration,weights,minima):
     return result
 
 def render_event(event,t0,t1):
-    e={k:event[k] for k in ("kind","stop","text","seconds","estimated","room") if k in event}
+    e={k:event[k] for k in ("kind","stop","text","seconds","estimated","room","speaker") if k in event}
     if event["kind"]=="speech": e.pop("seconds",None)
     e.update(t0=t0,t1=t1)
     return e
