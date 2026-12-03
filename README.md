@@ -129,3 +129,6 @@ python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json da
 启动器默认使用黄昏玻璃界面，直接启动即可。开发时可用环境变量 `LIFELOG_BACKDROP` 预览其他天气（`sunny`、`rainy`、`cloudy`、`snowy` 等），或用 `classic` 恢复旧深色界面；不影响地区包和回放。
 
 随包地区可在 `runtime/data/regions/<地区文件名>.osm.gz` 同级附放 `<地区文件名>.overture-buildings.json.gz`。渲染时先保留 OSM 楼，再叠加去重后的 Overture 轮廓；旧的济宁数据路径继续兼容。CNBH-10m 仅作为无可信楼高时的 2020 年估算，不当作实测，不改变路线或地名索引。
+
+济宁两校区正式示例使用已有 1.08 公里公共道路样例、建筑补充数据和预绘 Tinyworlds 场景。OSM 的校园、住宅与商业地块、运动场类型用于地表，ESA WorldCover 2021 v200 分类用于绿地与树冠分布；树木、跑道内场及未标注的外观均为示意。CNBH-10m 为估算楼高。只对济宁示例启用这套调色、构图和固定字号标注。其他区域不受影响。
+可用 `tools/prepare_jining_showcase.py <runtime/data> <WorldCover局部分类GeoJSON>` 重建预绘资源。GeoJSON 由同范围 WorldCover WGS84 裁片经 `gdal_polygonize.py` 生成，字段为 `land_class`。只有路线一致才复用预绘图；不同路线可继续按相同地区图层渲染，路网和地点索引不读取美术图层。

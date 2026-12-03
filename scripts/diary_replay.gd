@@ -36,6 +36,7 @@ var city_name: String
 var building_release: String
 var art_source: String
 var height_layer: String
+var showcase_style := false
 var meters: int
 var back_button: Button
 var points: Array = []
@@ -99,6 +100,7 @@ func _load_route() -> void:
     building_release=str(payload.get("building_release",""))
     art_source=str(payload.get("art_source",""))
     height_layer=str(payload.get("height_layer",""))
+    showcase_style=str(payload.get("surface_profile",""))=="jining-showcase"
     meters=int(payload["meters"])
     mask = _read_image(folder.path_join("iso-front.png"))
     foreground = ImageTexture.create_from_image(mask)
@@ -252,29 +254,48 @@ func _draw() -> void:
         return
     draw_set_transform(_map_view_offset, 0.0, Vector2.ONE * _map_view_scale)
     draw_texture_rect(base, VIEW, false)
+    var ui_scale:=maxf(1.0,_map_view_scale) if showcase_style else 1.0
     if screen_points.size() >= 2:
-        draw_polyline(screen_points, Color("#213e42"), 7.0, false)
-        draw_polyline(screen_points, Color("#f6d998"), 3.0, false)
+        draw_polyline(screen_points, Color("#303b37") if showcase_style else Color("#213e42"), (4.2 if showcase_style else 7.0)/ui_scale, showcase_style)
+        draw_polyline(screen_points, Color("#e7ce8b") if showcase_style else Color("#f6d998"), (1.8 if showcase_style else 3.0)/ui_scale, showcase_style)
         var traveled:=PackedVector2Array()
         for i in range(cached_index+1): traveled.append(screen_points[i])
         traveled.append(foot)
-        draw_polyline(traveled, ICE, 3.0, false)
+        draw_polyline(traveled, Color("#d8f0bf") if showcase_style else ICE, (1.8 if showcase_style else 3.0)/ui_scale, showcase_style)
     draw_texture_rect(foreground, VIEW, false)
     for p in overs:
-        draw_circle(p, 2.1, Color(0.62,0.99,1.0,0.80))
-    draw_circle(screen_points[0], 7.0, CAP)
-    draw_circle(screen_points[0], 4.0, Color("#81e9af"))
-    draw_circle(screen_points[-1], 8.0, CAP)
-    draw_circle(screen_points[-1], 4.6, GOLD)
-    for item in named_stops:
-        var a := Vector2(float(item[1]), float(item[2])) * _texture_scale
-        var name: String = item[0]
-        var label_size := font.get_string_size(name,HORIZONTAL_ALIGNMENT_LEFT,-1,18)
-        draw_circle(a, 7.0, CAP)
-        draw_circle(a, 3.7, GOLD)
-        var chip := Rect2(a.x-label_size.x/2-9, a.y-40, label_size.x+18, 26)
-        draw_rect(chip, Color("#14262d"))
-        draw_string(font, Vector2(chip.position.x+9,chip.position.y+19), name,HORIZONTAL_ALIGNMENT_LEFT,-1,18,Color.WHITE)
+        draw_circle(p, (1.25 if showcase_style else 2.1)/ui_scale, Color(0.79,0.91,0.75,0.70) if showcase_style else Color(0.62,0.99,1.0,0.80))
+    if showcase_style:
+        # Map artwork is zoomed. UI text remains full-resolution and screen-sized.
+        draw_set_transform(Vector2.ZERO)
+        for i in range(named_stops.size()):
+            var item:Array=named_stops[i]
+            var world:=Vector2(float(item[1]),float(item[2]))*_texture_scale
+            var a:=world*_map_view_scale+_map_view_offset
+            if not Rect2(36,117,1208,559).has_point(a): continue
+            var name:String=item[0]
+            if name=="总校附近太白路": name="总校附近 · 太白路"
+            if name=="红星校区附近府河西街": name="红星校区附近 · 府河西街"
+            var size:=font.get_string_size(name,HORIZONTAL_ALIGNMENT_LEFT,-1,15)
+            var chip:=Rect2(clampf(a.x-size.x/2-7,36,1244-size.x-14),a.y-30,size.x+14,22)
+            draw_circle(a,5.0,CAP)
+            draw_circle(a,2.8,Color("#c3e1ac") if i==0 else GOLD)
+            draw_rect(chip,Color(0.08,0.14,0.17,0.92))
+            draw_string(font,chip.position+Vector2(7,16),name,HORIZONTAL_ALIGNMENT_LEFT,-1,15,Color("#f2eee0"))
+    else:
+        draw_circle(screen_points[0], 7.0, CAP)
+        draw_circle(screen_points[0], 4.0, Color("#81e9af"))
+        draw_circle(screen_points[-1], 8.0, CAP)
+        draw_circle(screen_points[-1], 4.6, GOLD)
+        for item in named_stops:
+            var a := Vector2(float(item[1]), float(item[2])) * _texture_scale
+            var name: String = item[0]
+            var label_size := font.get_string_size(name,HORIZONTAL_ALIGNMENT_LEFT,-1,18)
+            draw_circle(a, 7.0, CAP)
+            draw_circle(a, 3.7, GOLD)
+            var chip := Rect2(a.x-label_size.x/2-9, a.y-40, label_size.x+18, 26)
+            draw_rect(chip, Color("#14262d"))
+            draw_string(font, Vector2(chip.position.x+9,chip.position.y+19), name,HORIZONTAL_ALIGNMENT_LEFT,-1,18,Color.WHITE)
     # Locator is drawn in view space so it stays readable without becoming huge
     # in local view. It is after the foreground, even when the body is obscured.
     var marker := replay_screen_position()
@@ -319,7 +340,9 @@ func _draw() -> void:
     if not building_release.is_empty() or art_source in ["tinyworlds-regional-original","tinyworlds-westlake-original"]:
         attribution = "© OpenStreetMap contributors · Overture Maps Foundation"
     if not height_layer.is_empty(): attribution += " · CNBH-10m 楼高估算"
-    if art_source.begins_with("tinyworlds-"): attribution += " · Tinyworlds 原画"
+    if showcase_style:
+        attribution="© OpenStreetMap contributors · Overture · ESA WorldCover · CNBH 估算"
+    elif art_source.begins_with("tinyworlds-"): attribution += " · Tinyworlds 原画"
     draw_string(font,Vector2(316,751),attribution,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#aec2c5"))
 
 func _pill(color:Color) -> StyleBoxFlat:

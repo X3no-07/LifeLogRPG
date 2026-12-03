@@ -242,6 +242,9 @@ export function groundColor(ctx, kind, x, y, gi) {
             return atEdge(ctx, kind, gi, 1) ? idx(R.markingWhite, S_LIT) : idx(R.courtGreen, S_LIT);
         case 26 /* G.Track */:
             return atEdge(ctx, kind, gi, 1) ? idx(R.markingWhite, S_LIT) : idx(R.track, S_LIT);
+        case 49: // indicative lawn inside a mapped athletics footprint
+            if (atEdge(ctx, kind, gi, 1)) return idx(R.markingWhite, S_LIT);
+            return ((a >> 3) & 1) === 0 ? idx(R.lawn, S_LIT) : idx(R.park, S_LIT);
         case 27 /* G.Playground */:
             if ((h & 31) === 0)
                 return idx((h >>> 5) & 1 ? R.carRed : R.carBlue, S_LIT);
@@ -253,6 +256,13 @@ export function groundColor(ctx, kind, x, y, gi) {
             if ((a & 7) === 0 && ((b >> 3) & 3) !== 0)
                 return idx(R.markingWhite, S_HALF);
             return idx(R.asphaltLight, S_LIT);
+        case 46: // apartment and low-rise parcel courtyards
+            return (h & 63) === 0 ? idx(R.plaza, S_LIT) : idx(R.pavement, S_HALF);
+        case 47: // mapped campus grounds, sports areas sit above this
+            if (atEdge(ctx, kind, gi, 1)) return idx(R.pavement, S_SHADE);
+            return (h & 31) === 0 ? idx(R.concrete, S_LIT) : idx(R.plaza, S_LIT);
+        case 48: // mapped commercial blocks
+            return (a & 7) === 0 || (b & 7) === 0 ? idx(R.plaza, S_HALF) : idx(R.plaza, S_HIGH);
         case 3 /* G.Industrial */:
             return (h & 31) === 0 ? idx(R.concrete, S_HALF) : idx(R.concrete, S_LIT);
         case 4 /* G.Railyard */:

@@ -88,8 +88,13 @@ def _clip_band(base,front,pts,scale,radius):
     return bg,fg
 
 
-def make_frame(route,osm,entry,buffer_m=0):
+def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,showcase_baseline=False):
     from .modes.zero_key_text import _read_osm
+    from .regional_showcase import load_surface, prepared_frame
+    if use_prepared and not buffer_m and not return_meta:
+        cached = prepared_frame(route, entry)
+        if cached is not None:
+            return cached
     root=Path(__file__).resolve().parent.parent
     node=root/"node"/"node.exe" if os.name=="nt" else shutil.which("node")
     script=root/"runtime_tinyworlds"/"build_region.mjs"
@@ -102,6 +107,10 @@ def make_frame(route,osm,entry,buffer_m=0):
     if not all(w-.0002<=x<=e+.0002 and s-.0002<=y<=n+.0002 for x,y in route):
         raise ValueError("路线出了已下载范围，请调整路线或另下载附近地区。")
     features=local_features(osm,_read_osm(Path(entry["map_path"])))
+    extra_surface=load_surface(entry)
+    features["surfaces"]=[] if showcase_baseline else extra_surface
+    features["profile"]="jining-showcase" if extra_surface and not showcase_baseline else ""
+    if showcase_baseline: features["framing"]="jining-showcase"
     with tempfile.TemporaryDirectory(prefix="lifelog-tinyworlds-") as work:
         d=Path(work)
         inp=d/"job.json"
@@ -126,6 +135,7 @@ def make_frame(route,osm,entry,buffer_m=0):
             backdrop.paste(inside,mask=cover)
             overlay=Image.new("RGBA",front.size);overlay.paste(front,mask=cover);front=overlay
             if buffer_m:backdrop,front=_clip_band(backdrop,front,list(map(project,route)),geo["k"],buffer_m)
-            return Frame(backdrop,front,project,geo["kz"])
+            frame=Frame(backdrop,front,project,geo["kz"])
+            return (frame,out) if return_meta else frame
         except subprocess.TimeoutExpired:
             raise ValueError("Tinyworlds 绘图超时，请缩短路线。") from None

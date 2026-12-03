@@ -12,6 +12,8 @@ import {chooseStyle,OHIO_RIVER} from "./upstream/scene/styles.js";
 
 const [input,out] = process.argv.slice(2);
 const job=JSON.parse(fs.readFileSync(input,"utf8"));
+const showcase=job.profile==="jining-showcase";
+const composed=showcase||job.framing==="jining-showcase";
 const W=1440,H=880;
 const [west,south,east,north]=job.bounds;
 const lon0=(west+east)/2,lat0=(south+north)/2;
@@ -21,12 +23,29 @@ const limits=(p,i)=>[Math.min(...p.map(a=>a[i])),Math.max(...p.map(a=>a[i]))];
 const [ax,bx]=limits(raw,0),[ay,by]=limits(raw,1);
 // Short strolls on small downloaded packs can use a tighter camera framing.
 const coverage=Math.max(.6,(north-south)*111.195/3);
-const zoomFit=Math.min(Math.max(1,Math.min(1.60,1/coverage)),1220/Math.max(1,bx-ax),675/Math.max(1,by-ay));
+const targetZoom=composed?1.55:Math.max(1,Math.min(1.60,1/coverage));
+const zoomFit=Math.min(targetZoom,1220/Math.max(1,bx-ax),675/Math.max(1,by-ay));
 const geo=makeGeo(lon0,lat0,0,.5*zoomFit);
 const proj=makeProjection(geo);
 const route=job.route.map(p=>proj.toMap(...p));
 const [xx0,xx1]=limits(route,0),[yy0,yy1]=limits(route,1);
 const rect={x0:Math.round((xx0+xx1-W)/2),y0:Math.round((yy0+yy1-H)/2-14),w:W,h:H};
+if(composed){
+  // Prefer a frame full of verified scenery, while keeping both endpoints inside.
+  const startX=rect.x0,startY=rect.y0;
+  let best=-Infinity;
+  for(let dx=-240;dx<=240;dx+=20)for(let dy=-145;dy<=160;dy+=15){
+    const x0=startX+dx,y0=startY+dy;
+    if(xx0<x0+118||xx1>x0+W-118||yy0<y0+120||yy1>y0+H-135)continue;
+    let covered=0;
+    for(let j=0;j<12;j++)for(let i=0;i<18;i++){
+      const [lon,lat]=proj.toLonLat(x0+(i+.5)*W/18,y0+(j+.5)*H/12);
+      if(lon>=west&&lon<=east&&lat>=south&&lat<=north) covered++;
+    }
+    const score=covered-.006*Math.hypot(dx,dy);
+    if(score>best){best=score;rect.x0=x0;rect.y0=y0}
+  }
+}
 
 const sink=new PolySink(), vol=new PolySink(), lines=new LineSink(), groundKinds=[];
 const bArrays={base:[],top:[],roofH:[],roofShape:[],wall:[],roof:[],glass:[],pattern:[],flags:[],seed:[],ridge:[],center:[],area:[]};
@@ -41,11 +60,16 @@ function addPoly(holder,rings) {
 }
 const G={land:1,industrial:3,construction:5,crop:7,scrub:10,wetland:11,park:12,cemetery:13,
  forest:14,wood:14,lawn:15,grass:15,grassland:15,meadow:15,garden:16,sand:17,pitch:22,playground:27,
+ housing:46,campus:47,shopfront:48,court:24,court_green:25,athletics:26,athletics_infield:49,
  pedestrian:28,plaza:28,parking:29,lake:30,swimming_pool:31,path:33,rail:34,service:35,road:36,major:37,highway:38};
 const knownBox=[[west,south],[east,south],[east,north],[west,north],[west,south]];
 addPoly(sink,[knownBox]);groundKinds.push(G.land);
 for(const f of job.green) {
   if(addPoly(sink,[f.nodes])) groundKinds.push(G[f.kind]??G.park);
+}
+for(const f of job.surfaces??[]) {
+  if(G[f.kind]!==undefined && addPoly(sink,[f.nodes,...(f.holes??[])]))
+    groundKinds.push(G[f.kind]);
 }
 for(const f of job.water) {
   if(f.area) {if(addPoly(sink,[f.nodes,...f.holes]))groundKinds.push(G[f.kind]??G.lake);}
@@ -86,10 +110,16 @@ for(const f of job.buildings) {
   if(area<4)continue;
   const seed=hashString(String(f.id??ps[0].join(",")));
   const cls=f.kind&&f.kind!=="yes"?f.kind:null;
+  const streetWalls=["#e6e3d9","#e6d6b4","#cbc3b3","#ddd7ca","#cdae8a","#ad5d49","#abc1a2"];
+  const streetRoofs=["#64707d","#928f87","#bcc0c2","#80644f","#bc6c4e"];
+  const tuned = showcase && cls===null;
+  const wallIndex=hashString(String(Math.floor(cx/91))+":"+String(Math.floor(cy/47))) % streetWalls.length;
   const h=Math.min(350,f.height || (f.floors ? 3.3*f.floors+1 : area<42 ? 3.0 : 6+rand(seed,9)*5));
   const style=chooseStyle({seed,area,cls,subtype:null,height:h,base:0,
     roofShape:f.roof_shape??null,roofHeight:f.roof_height??null,
-    facadeColor:f.facade_color??null,facadeMaterial:f.facade_material??null,roofColor:f.roof_color??null},OHIO_RIVER);
+    facadeColor:f.facade_color??(tuned?streetWalls[wallIndex]:null),
+    facadeMaterial:f.facade_material??null,
+    roofColor:f.roof_color??(tuned?streetRoofs[seed%streetRoofs.length]:null)},OHIO_RIVER);
   if(!addPoly(vol,[ps,...(f.holes??[])]))continue;
   const roofH=Math.max(0,Math.min(style.roofH??0,h-1));
   bArrays.base.push(0);
