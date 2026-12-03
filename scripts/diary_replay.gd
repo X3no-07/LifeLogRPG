@@ -9,6 +9,12 @@ const ICE = Color("#b4fffb")
 var _texture_scale := Vector2.ONE
 const VIEW = Rect2(0, 0, 1280, 782)
 const FOLLOW_ZOOM := 2.5
+const WALK_BUILD_TILE := 30
+const WALK_FRAME_PX := 45.0
+const WALK_HEIGHT_M := 1.72
+const MIN_WALK_FRAME_PX := 10.0
+const MAX_WALK_FRAME_PX := 14.0
+var _actor_world_scale := 1.0
 var _event_hud: CanvasLayer
 var _events: Array=[]
 var replay_path: String
@@ -58,7 +64,7 @@ func _ready() -> void:
     add_child(playback)
     player = Walker.new()
     add_child(player)
-    player.build(30)
+    player.build(WALK_BUILD_TILE)
     player.z_index = 10
     if not external_clock:
         _controls()
@@ -89,6 +95,7 @@ func _load_route() -> void:
     foreground = ImageTexture.create_from_image(mask)
     base = ImageTexture.create_from_image(_read_image(folder.path_join("iso-ground.png")))
     _texture_scale = VIEW.size / Vector2(base.get_size())
+    _actor_world_scale = actor_world_scale(payload, _texture_scale.y)
     points = payload["points"]
     named_stops = payload["stops"]
     _events=payload.get("events",[])
@@ -162,7 +169,18 @@ func _sync_camera() -> void:
     _map_view_offset=follow_offset(foot) if local_camera else Vector2.ZERO
     if is_instance_valid(player):
         player.position=replay_screen_position()
-        player.scale=Vector2.ONE * _map_view_scale
+        player.scale=Vector2.ONE * (_actor_world_scale * _map_view_scale)
+
+# Use the baked projection, with a small readability floor. Historical saves
+# without projection metadata get the same look without regenerating the map.
+static func actor_world_scale(data: Dictionary, texture_y: float) -> float:
+    var projection: Variant=data.get("vertical_pixels_per_metre",0)
+    var fallback:=sqrt(1.5)*0.5 if str(data.get("art_source","")).begins_with("tinyworlds-") else 0.8
+    var ppm:=fallback
+    if (projection is int or projection is float) and is_finite(float(projection)) and float(projection)>0:
+        ppm=float(projection)
+    var visible_frame:=clampf(ppm*texture_y*WALK_HEIGHT_M, MIN_WALK_FRAME_PX, MAX_WALK_FRAME_PX)
+    return visible_frame / WALK_FRAME_PX
 
 func travel_tick(t:float,moving:bool) -> void:
     travel_playing=moving
@@ -211,18 +229,27 @@ func _draw() -> void:
         var chip := Rect2(a.x-label_size.x/2-9, a.y-40, label_size.x+18, 26)
         draw_rect(chip, Color("#14262d"))
         draw_string(font, Vector2(chip.position.x+9,chip.position.y+19), name,HORIZONTAL_ALIGNMENT_LEFT,-1,18,Color.WHITE)
-    draw_circle(foot, 13.5 if covered else 9.5, ICE if covered else GOLD, false, 2.0)
+    # Locator is drawn in view space so it stays readable without becoming huge
+    # in local view. It is after the foreground, even when the body is obscured.
+    var marker := replay_screen_position()
+    draw_set_transform(Vector2.ZERO)
+    var radius := 7.0 if covered else 5.5
+    draw_circle(marker, radius, CAP, false, 3.5, true)
+    draw_circle(marker, radius, ICE if covered else GOLD, false, 1.5, true)
+    if travel_mode=="bicycling" or travel_mode=="driving":
+        var vehicle_scale := _actor_world_scale * _map_view_scale
+        draw_set_transform(marker, 0.0, Vector2.ONE * vehicle_scale)
     if travel_mode=="bicycling":
-        draw_circle(foot+Vector2(-9,-4),5,Color("#183034"),false,2)
-        draw_circle(foot+Vector2(9,-4),5,Color("#183034"),false,2)
-        draw_polyline(PackedVector2Array([foot+Vector2(-9,-4),foot+Vector2(-3,-12),foot+Vector2(9,-4),foot+Vector2(-9,-4)]),Color("#eef0a4"),2)
-        draw_rect(Rect2(foot+Vector2(-3,-22),Vector2(7,10)),Color("#b25843"))
-        draw_rect(Rect2(foot+Vector2(-3,-26),Vector2(7,5)),Color("#e7ba89"))
+        draw_circle(Vector2.ZERO+Vector2(-9,-4),5,Color("#183034"),false,2)
+        draw_circle(Vector2.ZERO+Vector2(9,-4),5,Color("#183034"),false,2)
+        draw_polyline(PackedVector2Array([Vector2.ZERO+Vector2(-9,-4),Vector2.ZERO+Vector2(-3,-12),Vector2.ZERO+Vector2(9,-4),Vector2.ZERO+Vector2(-9,-4)]),Color("#eef0a4"),2)
+        draw_rect(Rect2(Vector2.ZERO+Vector2(-3,-22),Vector2(7,10)),Color("#b25843"))
+        draw_rect(Rect2(Vector2.ZERO+Vector2(-3,-26),Vector2(7,5)),Color("#e7ba89"))
     elif travel_mode=="driving":
-        draw_rect(Rect2(foot+Vector2(-14,-13),Vector2(28,13)),Color("#486c76"))
-        draw_rect(Rect2(foot+Vector2(-8,-20),Vector2(15,9)),Color("#a1bdc3"))
-        draw_rect(Rect2(foot+Vector2(-11,-4),Vector2(6,4)),Color("#17282e"))
-        draw_rect(Rect2(foot+Vector2(6,-4),Vector2(6,4)),Color("#17282e"))
+        draw_rect(Rect2(Vector2.ZERO+Vector2(-14,-13),Vector2(28,13)),Color("#486c76"))
+        draw_rect(Rect2(Vector2.ZERO+Vector2(-8,-20),Vector2(15,9)),Color("#a1bdc3"))
+        draw_rect(Rect2(Vector2.ZERO+Vector2(-11,-4),Vector2(6,4)),Color("#17282e"))
+        draw_rect(Rect2(Vector2.ZERO+Vector2(6,-4),Vector2(6,4)),Color("#17282e"))
     draw_set_transform(Vector2.ZERO)
     draw_style_box(_pill(Color("#11242d")) ,Rect2(26,23,279,91))
     draw_string(font,Vector2(47,53),"LIFELOG RPG     /     0 KEY",HORIZONTAL_ALIGNMENT_LEFT,-1,14,ICE)

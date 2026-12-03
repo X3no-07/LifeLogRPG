@@ -15,6 +15,7 @@ class Frame:
     ground: Image.Image
     foreground: Image.Image
     project: object
+    vertical_pixels_per_metre: float
 
 
 def _map_point(lon, lat, geo):
@@ -58,7 +59,8 @@ def open_frame(route, folder=None):
     with Image.open(folder / "ground.png") as ground, Image.open(folder / "front.png") as front:
         if ground.size != front.size or ground.size != (rect["w"], rect["h"]):
             raise ValueError("西湖原版美术包不完整，请重新解压试玩包。")
-        return Frame(ground.crop(box), front.convert("RGBA").crop(box), project)
+        return Frame(ground.crop(box), front.convert("RGBA").crop(box), project,
+                     geo["k"] * math.sqrt(1.5))
 
 
 def open_region_frame(route, root=None):

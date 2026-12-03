@@ -117,3 +117,5 @@ python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json da
 ```
 
 路线 JSON 需要有已计算好的 `waypoints`（WGS84 `lon`、`lat`）。默认仅向 Overture 请求该区域；本地有 OSM 快照时，加 `--osm REGION.osm.gz` 可改用本地数据（Python 需 Shapely，DuckDB 需已安装 spatial 扩展）。已有路网不因此改变。应用需要为新地区添加路径查询时，把快照放进 `data/regions/<id>.osm.gz`，在 `data/regions.json` 的 `regions` 数组增加 `{"city":"西安","id":"xian-bell","title":"西安钟鼓楼 · 测试区","example":"从西安钟楼步行到西安鼓楼。"}`。便携版对应目录是 `runtime/data/`。路径查询、生成与回放均可离线进行；**首次在线下载地图原始数据**不等于回放联网，且不需要 API Key。
+
+地图回放的人物用底图投影决定比例，并留一个最小的可读尺寸；全景通过脚下亮圈定位。局部镜头只放大地图和角色，不会单独拉大角色。旧存档也可直接体验，无需重新生成。

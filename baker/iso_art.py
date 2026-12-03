@@ -17,7 +17,7 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
         if frame:
             return _write_map(plan, osm, duration, city, path, route, frame.project,
                 frame.ground, frame.foreground, building_release, events, locked_events,
-                art_source=source)
+                art_source=source, vertical_pixels_per_metre=frame.vertical_pixels_per_metre)
     lon,lat=route[0]
     cx=math.cos(math.radians(lat))*111195
     # For a pedestrian map use a 30-degree cartographic rotation and oblique elevation.
@@ -137,11 +137,11 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
         bg=Image.new("RGB",(W,H),"#24373a"); bg.paste(base,mask=mask); base=bg
         fg=Image.new("RGBA",(W,H)); fg.paste(front,mask=mask); front=fg
     return _write_map(plan, osm, duration, city, path, route, project, base, front,
-        building_release, events, locked_events)
+        building_release, events, locked_events, vertical_pixels_per_metre=(4.0/3.0)*max(.34,scale))
 
 
 def _write_map(plan,osm,duration,city,path,route,project,base,front,
-               building_release,events,locked_events,art_source="procedural"):
+               building_release,events,locked_events,art_source="procedural",vertical_pixels_per_metre=0.0):
     final=base.copy()
     if art_source == "procedural":
         final.paste(front,mask=front.getchannel("A"))
@@ -155,7 +155,8 @@ def _write_map(plan,osm,duration,city,path,route,project,base,front,
         points=[[*project(route[i]),t] for i,t in timed]
     else:
         points=[[*project((p["lon"],p["lat"])),p["m"]/divisor*duration] for p in plan["waypoints"]]
-    payload=dict(w=base.width,h=base.height,city=city,art_source=art_source,meters=plan["total_m"],duration=duration,building_release=building_release,height_layer=osm.get("height_layer",""),
+    payload=dict(w=base.width,h=base.height,city=city,art_source=art_source,
+        vertical_pixels_per_metre=vertical_pixels_per_metre,meters=plan["total_m"],duration=duration,building_release=building_release,height_layer=osm.get("height_layer",""),
         points=points,
         stops=[[s["name"],*project((next(p for p in plan["waypoints"] if p["osm_node"]==s["route_node"] and abs(p["m"]-s["arrival_m"])<.01)["lon"],
           next(p for p in plan["waypoints"] if p["osm_node"]==s["route_node"] and abs(p["m"]-s["arrival_m"])<.01)["lat"]))] for s in plan["stops"]])
