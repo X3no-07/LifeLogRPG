@@ -15,6 +15,7 @@ from .config import load_config
 from .core.time_scale import apply_time_scale
 from .modes import MockMode, CoordsMode, TextMode
 from .modes.text import PlaceResolutionError
+from .modes.zero_key_text import ZeroKeyError, ZeroKeyTextMode
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -25,6 +26,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mock", action="store_true", help="用 mock 数据生成示例 log (无需 Key)")
     p.add_argument("--coords", type=str, help="经纬度序列, 格式: lng,lat;lng,lat;...")
     p.add_argument("--text", type=str, help="自然语言日志文本 (LLM 解析 + 高德 API)")
+    p.add_argument("--zero-key", action="store_true", help="用 OSM 地名和本地步行寻路处理 --text")
+    p.add_argument("--osm-file", help="供 --zero-key 离线使用的 OSM XML 文件")
+    p.add_argument("--osm-bbox", help="供 --zero-key 首次联网取数：西,南,东,北")
     p.add_argument("--name", type=str, default="log_001", help="输出文件名 (不含 .json)")
     p.add_argument("--target-duration", type=float, default=0.0,
                    help="把整个播放压到此秒数 (0=不缩放, 30=朋友圈节奏)")
@@ -40,12 +44,22 @@ def main(argv: Optional[list] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.zero_key and (not args.text or args.mock or args.coords or args.qa):
+        parser.error("--zero-key 需要 --text，不能与 --mock、--coords 或 --qa 合用")
+    if (args.osm_file or args.osm_bbox) and not args.zero_key:
+        parser.error("--osm-file 和 --osm-bbox 仅用于 --zero-key")
+    if args.osm_file and args.osm_bbox:
+        parser.error("--osm-file 和 --osm-bbox 请选择一个")
+
     config = load_config()
     if args.city:
         config.setdefault("bake", {})["default_city"] = args.city
 
     # 选 mode
-    if args.mock:
+    if args.zero_key:
+        mode = ZeroKeyTextMode(args.name, args.text, config, city=args.city,
+                               osm_file=args.osm_file, bbox=args.osm_bbox)
+    elif args.mock:
         mode = MockMode(args.name, config)
     elif args.coords:
         mode = CoordsMode(args.name, args.coords, config)
@@ -57,7 +71,7 @@ def main(argv: Optional[list] = None) -> int:
 
     try:
         payload = mode.run()
-    except PlaceResolutionError as error:
+    except (PlaceResolutionError, ZeroKeyError) as error:
         print(f"[text] {error}", file=sys.stderr)
         return 4
 

@@ -67,3 +67,23 @@ python -m pip install pytest
 python -m pytest baker/tests/
 godot --headless --path . --quit-after 60
 ```
+
+## 0 Key 日记回放（试验功能）
+
+不使用高德或模型 API：在 OpenStreetMap 的**已命名景点**中按日记顺序匹配地点，
+再沿可步行的 OSM 路网做 A* 寻路。断路或地点不足会报错，不用直线代替。
+现有中文日记启动器和不带 `--zero-key` 的命令行为不变。
+
+```powershell
+python -m pip install Pillow
+python -m baker.cli --zero-key --city 杭州 --text "下午先去雷峰塔。沿西湖边走到柳浪闻莺歇了一会儿，最后逛了钱王祠。" --target-duration 30 --name hangzhou_zero_key
+godot --path . --log=res://saved_logs/hangzhou_zero_key.json
+```
+
+首次运行用杭州西湖预设范围下载 OSM XML。其他地区要提供小范围
+`--osm-bbox 西经度,南纬度,东经度,北纬度`，或使用已有 OSM XML：
+`--osm-file your-area.osm`。用本地文件时不联网。不要把缓存提交到仓库。
+
+输出是原有 Godot 播放器能读的 JSON 和像素底图 PNG；不包含 Tinyworlds 斜视实验、
+公交规划、真实 GPS 轨迹或实地通行验证。路线接到景点附近的道路节点，不保证命中入口。
+地图数据 © OpenStreetMap contributors（https://www.openstreetmap.org/copyright）。
