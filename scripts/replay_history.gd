@@ -37,6 +37,7 @@ static func _valid_events(data: Dictionary,duration:float) -> bool:
         if not _number(e.get("t0")) or not _number(e.get("t1")): return false
         if float(e["t0"])<0 or float(e["t1"])<=float(e["t0"]) or float(e["t1"])>duration+.001: return false
         if e["kind"]=="speech" and (not e.get("text") is String or e["text"].length()>600): return false
+        if e.has("room") and e["room"]!="wanda_lobby":return false
     return true
 
 static func _png_valid(folder:String,name:String,full:bool,expected:Vector2i) -> bool:
@@ -75,7 +76,7 @@ static func _valid_iso(data:Dictionary,folder:String,full:bool,hold:bool=false) 
     for s in stops:
         if not s is Array or s.size()<3 or not _name(s[0]) or not _number(s[1]) or not _number(s[2]): return false
     var expected:=Vector2i(800,489)
-    if data.get("art_source") in ["tinyworlds-westlake-original","tinyworlds-regional-original"]:
+    if data.get("art_source") in ["tinyworlds-westlake-original","tinyworlds-regional-original","tinyworlds-downloaded-original"]:
         if data.get("art_source")=="tinyworlds-westlake-original" and data["city"]!="杭州": return false
         if data.get("w")!=1440 or data.get("h")!=880: return false
         expected=Vector2i(1440,880)

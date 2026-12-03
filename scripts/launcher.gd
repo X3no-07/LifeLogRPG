@@ -4,7 +4,7 @@ const ReplayHistory := preload("res://scripts/replay_history.gd")
 const ReplayScene := preload("res://scenes/diary_replay.tscn")
 const START_WORKER := "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('baker.launcher_worker',run_name='__main__',alter_sys=True)"
 const BAKE_TIMEOUT_SECONDS := 180
-const BAKE_STAGES := {"map":"在离线地图里找景点、计算路线", "render":"绘制斜视像素地图"}
+const BAKE_STAGES := {"download":"下载所选地区路网和地图数据","validate_download":"验证数据与统计图层","save_region":"保存离线地图包","map":"在离线地图里找景点、计算路线", "render":"绘制斜视像素地图"}
 var _replay_scene: Node
 var _job_dir := ""
 var _worker_pid := -1
@@ -27,6 +27,7 @@ func _ready() -> void:
     history_replay_requested.connect(_play_saved_replay)
     search_requested.connect(_search)
     review_approved.connect(_confirmed)
+    regional_download_requested.connect(func(data:Dictionary): _run_job("download_pack",data))
     pin_map_requested.connect(_make_pin_map)
     pin_added.connect(_accept_pin)
     if FileAccess.file_exists(PINS_PATH):
@@ -133,7 +134,8 @@ func _accept_pin(point:Dictionary,remember:bool) -> void:
         review_status("已加入本次路线，未保存为常用地点。")
 
 func _job_status(message:String,error:bool=false) -> void:
-    if review.visible: review_status(message,error)
+    if _op=="download_pack" and _regions_popup.visible: region_job_message(message,error)
+    elif review.visible: review_status(message,error)
     else: show_status(message,error)
 
 func _run_job(op:String, extra:Dictionary={}) -> void:
@@ -162,7 +164,7 @@ func _run_job(op:String, extra:Dictionary={}) -> void:
     if request == null:
         _job_status("无法写入生成请求。请检查当前账户的写入权限。", true)
         return
-    var payload:Dictionary={"action":op,"duration":_duration,"output_dir":output_dir,"city":_route_city}
+    var payload:Dictionary={"region_cache":ProjectSettings.globalize_path("user://map-packs"),"action":op,"duration":_duration,"output_dir":output_dir,"city":_route_city}
     if op in ["preview","bake"]: payload["input"]=_draft
     if op!="pin_map": payload["pins"]=_pins_for_city()
     payload.merge(extra,true)
@@ -247,6 +249,9 @@ func _finish_worker(result: Variant) -> void:
         _job_status(str(result.get("message", "生成失败，请检查输入。")), true)
         return
 
+    if _op=="download_pack":
+        install_region_result(result.get("entry",{}),bool(result.get("cached",false)))
+        return
     if _op=="preview":
         show_status("")
         show_review(result)

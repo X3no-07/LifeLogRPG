@@ -33,7 +33,9 @@ def _map_file(request):
     from .regional_map import map_file
     if not isinstance(city,str) or not 1 <= len(city) <= 24:
         raise LauncherError("请选择已有离线地图的城市。")
-    cached=map_file(Path(__file__).resolve().parent.parent / "data", city)
+    from .download_regions import cache_path
+    cache=cache_path(request) if request.get("region_cache") else None
+    cached=map_file(Path(__file__).resolve().parent.parent / "data",city,cache)
     if cached is None:
         raise LauncherError("请选择已有离线地图的城市。")
     if not cached.is_file():
@@ -80,6 +82,10 @@ def _bake(request: Dict[str, Any], progress: Callable[[str], None]) -> Path:
     config = load_config()
     config["bake"]["output_dir"] = output
     cached = _map_file(request)
+    from .download_regions import cache_path
+    from .regional_map import downloaded_entry
+    cache=cache_path(request) if request.get("region_cache") else None
+    downloaded=downloaded_entry(cache,city)
     progress("map")
     matched=None
     if "stops" in request:
@@ -91,7 +97,7 @@ def _bake(request: Dict[str, Any], progress: Callable[[str], None]) -> Path:
         if any(mode!="walking" for mode in modes):
             from .multimodal import bake
             try:
-                return bake(text,matched,modes,city,cached,output,duration,progress)
+                return bake(text,matched,modes,city,cached,output,duration,progress,downloaded_region=downloaded)
             except (OSError,ValueError) as error:
                 raise LauncherError(str(error)) from None
     elif request.get("action")=="bake":
@@ -114,8 +120,10 @@ def _bake(request: Dict[str, Any], progress: Callable[[str], None]) -> Path:
     from .buildings_overlay import augment
     scene,release=augment(generator._render_ctx["osm"],city,cached.parent)
     from .diary_events import events_for_stops
-    events=events_for_stops(text,[s["name"] for s in generator.diary_plan["stops"]])
-    render(generator.diary_plan, scene, duration, city, log_path, building_release=release, events=events)
+    from .indoor_demo import mark_wanda_lobby
+    names=[s["name"] for s in generator.diary_plan["stops"]]
+    events=mark_wanda_lobby(events_for_stops(text,names),text,city,names)
+    render(generator.diary_plan, scene, duration, city, log_path, building_release=release, events=events, downloaded_region=downloaded)
     return log_path
 
 
@@ -144,7 +152,10 @@ def main(argv: Optional[list] = None) -> int:
         request = _read_request(request_path)
         with open(os.devnull, "w", encoding="utf-8") as quiet:
             with redirect_stdout(quiet), redirect_stderr(quiet):
-                if request.get("action") in ("preview","search","pin_map"):
+                if request.get("action")=="download_pack":
+                    from .download_regions import install
+                    result={"ok":True,**install(request,progress)}
+                elif request.get("action") in ("preview","search","pin_map"):
                     result={"ok":True,**_review(request)}
                 else:
                     log_path = _bake(request, progress)

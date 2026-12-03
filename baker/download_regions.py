@@ -1,0 +1,175 @@
+"""User-initiated, bounded Overpass downloads for offline playback."""
+import gzip
+import hashlib
+import json
+import math
+import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from collections import Counter
+from pathlib import Path
+
+API = "https://overpass-api.de/api/interpreter"
+AGENT = "LifeLogRPG/regions-0.1 (https://github.com/X3no-07/LifeLogRPG)"
+MAX_XML = 32 * 1024 * 1024
+MAX_PACKS = 96
+LABEL = re.compile(r"^[\w\u3400-\u9fff ()（）·-]{2,22}$")
+
+
+def cache_path(request):
+    val=request.get("region_cache")
+    if not isinstance(val,str) or not Path(val).is_absolute():
+        raise ValueError("找不到本机地区地图缓存。")
+    return Path(val)
+
+
+def bbox_at(lon,lat,radius):
+    if any(type(x) not in (float,int) or not math.isfinite(x) for x in (lon,lat,radius)):
+        raise ValueError("请输入有效的 WGS84 经度和纬度。")
+    if not 73<=lon<=135.1 or not 17.5<=lat<=54 or not .6<=radius<=2:
+        raise ValueError("请输入中国范围的 WGS84 坐标，下载半径为 0.6–2 公里。")
+    dy=radius/111.195
+    dx=dy/math.cos(math.radians(lat))
+    return tuple(round(v,5) for v in (lon-dx,lat-dy,lon+dx,lat+dy))
+
+
+def build_query(bounds):
+    west,south,east,north=bounds
+    b=f"({south},{west},{north},{east})"
+    return f'''[out:xml][timeout:35][maxsize:67108864];
+(
+way["highway"]{b};
+way["building"]{b};
+way["building:part"]{b};
+way["natural"]{b};
+way["waterway"]{b};
+way["landuse"]{b};
+way["leisure"]{b};
+way["railway"]{b};
+way["amenity"]{b};
+way["shop"]{b};
+way["tourism"]{b};
+relation["type"="multipolygon"]["natural"="water"]{b};
+relation["type"="multipolygon"]["landuse"]{b};
+relation["type"="multipolygon"]["building"]{b};
+)->.geometry;
+(.geometry;.geometry >>;)->.full;
+(
+.full;
+node["name"]{b};
+node["entrance"]{b};
+node["barrier"]{b};
+node["natural"="tree"]{b};
+node["highway"="bus_stop"]{b};
+node["railway"]{b};
+node["public_transport"]{b};
+relation["type"="restriction"]{b};
+relation["type"="route"]["route"~"^(bus|subway|train)$"]{b};
+);
+out body qt;
+'''
+
+
+def fetch_osm(bounds):
+    url=API+"?"+urllib.parse.urlencode({"data":build_query(bounds)})
+    req=urllib.request.Request(url,headers={"User-Agent":AGENT,"Accept":"application/xml"})
+    try:
+        with urllib.request.urlopen(req,timeout=48) as r:
+            raw=r.read(MAX_XML+1)
+    except urllib.error.HTTPError as e:
+        if e.code in (429,502,503,504):
+            raise ValueError(f"地图数据源繁忙（HTTP {e.code}）。请稍后试或缩小半径；已有地图仍可用。") from None
+        raise ValueError(f"地图下载失败（HTTP {e.code}）。已有地图仍可用。") from None
+    except (OSError,ValueError):
+        raise ValueError("连接不到地图数据源。请检查网络，或使用已保存的地区地图。") from None
+    if len(raw)>MAX_XML:
+        raise ValueError("此处地图数据太密，请缩小半径再下载。")
+    return raw
+
+
+def validate_snapshot(raw,bounds):
+    if not isinstance(raw,bytes) or not raw or len(raw)>MAX_XML:
+        raise ValueError("未得到可使用的区域地图。")
+    try:
+        if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+            raise ValueError("区域地图格式无效。")
+        root=ET.fromstring(raw)
+    except ET.ParseError:
+        raise ValueError("地图服务未返回有效地图。") from None
+    if root.tag!="osm" or root.find("remark") is not None:
+        raise ValueError("地图服务返回了不完整结果，请缩小半径再试。")
+    count=Counter()
+    for obj in root:
+        t={v.get("k"):v.get("v","") for v in obj.findall("tag")}
+        if "name" in t or any(k.startswith("name:zh") for k in t):count["names"]+=1
+        if obj.tag=="way" and "highway" in t and len(obj.findall("nd"))>1:count["roads"]+=1
+        if "building" in t or "building:part" in t:
+            count["buildings"]+=1
+            count["heights"]+=int(bool(t.get("height") or t.get("building:levels")))
+        if "waterway" in t or t.get("natural")=="water":count["water"]+=1
+        if "leisure" in t or "landuse" in t or t.get("natural") in ("tree","wood","scrub","grassland","wetland"):count["green"]+=1
+        if t.get("route") in ("bus","subway","train"):count["transit"]+=1
+        for key in ("user","uid","timestamp","changeset"):
+            obj.attrib.pop(key,None)
+    if not count["roads"]:raise ValueError("此区域没有找到可用道路，请换个中心点。")
+    for el in root.findall("bounds"):root.remove(el)
+    root.insert(0,ET.Element("bounds",dict(zip(("minlon","minlat","maxlon","maxlat"),map(str,bounds)))))
+    return ET.tostring(root,encoding="utf-8",xml_declaration=True),dict(count)
+
+
+def _atomic(path,raw):
+    part=path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        part.write_bytes(raw)
+        os.replace(part,path)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def _catalog(root):
+    f=root/"regions.json"
+    if not f.is_file():return []
+    if f.stat().st_size>65536:raise ValueError("本机地图目录过大。")
+    obj=json.loads(f.read_text(encoding="utf-8-sig"))
+    regions=obj.get("regions") if isinstance(obj,dict) else None
+    if not isinstance(regions,list) or any(not isinstance(a,dict) for a in regions):
+        raise ValueError("本机地图目录无效。")
+    return regions
+
+
+def install(request,progress,fetch=fetch_osm):
+    name=request.get("area_name","")
+    if not isinstance(name,str) or not LABEL.fullmatch(name.strip()):
+        raise ValueError("请给地图取一个 2–22 字的本地名称。")
+    name=name.strip()
+    if name in {"上海","杭州","济宁","西安"}:
+        raise ValueError("这个名字已用于内置地图，请加一个片区名。")
+    bounds=bbox_at(request.get("lon"),request.get("lat"),request.get("radius"))
+    root=cache_path(request)
+    ident="pack-"+hashlib.sha256(json.dumps(bounds).encode()).hexdigest()[:14]
+    filename=root/"regions"/(ident+".osm.gz")
+    regions=_catalog(root)
+    for entry in regions:
+        if entry.get("city")==name and entry.get("id")!=ident:
+            raise ValueError("此名称已保存了另一片区域，请另取名。")
+        if entry.get("id")==ident and filename.is_file():
+            return {"entry":entry,"cached":True}
+    if len(regions)>=MAX_PACKS:raise ValueError("最多保存 96 个地区地图。")
+    root.mkdir(parents=True,exist_ok=True)
+    filename.parent.mkdir(parents=True,exist_ok=True)
+    progress("download")
+    raw=fetch(bounds)
+    progress("validate_download")
+    xml,stats=validate_snapshot(raw,bounds)
+    packed=gzip.compress(xml,compresslevel=5,mtime=0)
+    progress("save_region")
+    _atomic(filename,packed)
+    entry={"city":name,"title":name+" · 已下载","id":ident,"bbox":list(bounds),"bytes":len(packed),
+           "source":"OpenStreetMap / Overpass","stats":stats,"downloaded_at":int(time.time())}
+    out=[x for x in regions if x.get("id")!=ident]+[entry]
+    _atomic(root/"regions.json",json.dumps({"regions":out},ensure_ascii=False,separators=(",",":")).encode())
+    return {"entry":entry,"cached":False}

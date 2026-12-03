@@ -109,7 +109,7 @@ def apportion(duration,weights,minima):
     return result
 
 def render_event(event,t0,t1):
-    e={k:event[k] for k in ("kind","stop","text","seconds","estimated") if k in event}
+    e={k:event[k] for k in ("kind","stop","text","seconds","estimated","room") if k in event}
     if event["kind"]=="speech": e.pop("seconds",None)
     e.update(t0=t0,t1=t1)
     return e

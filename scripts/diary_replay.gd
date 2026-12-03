@@ -1,5 +1,6 @@
 extends Node2D
 signal return_requested
+const Lobby = preload("res://scripts/wanda_lobby.gd")
 const JournalEventHud = preload("res://scripts/journal_event_hud.gd")
 const Walker = preload("res://scripts/player.gd")
 const Timeline = preload("res://scripts/playback.gd")
@@ -15,6 +16,14 @@ const WALK_HEIGHT_M := 1.72
 const MIN_WALK_FRAME_PX := 10.0
 const MAX_WALK_FRAME_PX := 14.0
 var _actor_world_scale := 1.0
+var _lobby_start:=-1.0
+var _lobby_end:=-1.0
+var _room_alpha:=0.0
+var _room_push:=0.0
+var _room_in:=0.0
+var _room_turn:=0
+var _room_moving:=false
+var _room_out:=false
 var _event_hud: CanvasLayer
 var _events: Array=[]
 var replay_path: String
@@ -99,6 +108,10 @@ func _load_route() -> void:
     points = payload["points"]
     named_stops = payload["stops"]
     _events=payload.get("events",[])
+    for event in _events:
+        if event.get("room")=="wanda_lobby":
+            if _lobby_start<0:_lobby_start=float(event["t0"])
+            _lobby_end=float(event["t1"])
     for x in points:
         screen_points.append(Vector2(x[0], x[1]) * _texture_scale)
     _sample_hidden_dashes()
@@ -140,11 +153,15 @@ func _position_at(t: float) -> void:
     var f := clampf((t - float(a[2])) / maxf(0.0001, float(b[2])-float(a[2])), 0.0, 1.0)
     foot = screen_points[cached_index].lerp(screen_points[cached_index+1], f)
     var heading := screen_points[cached_index+1] - screen_points[cached_index]
+    _update_lobby(t)
     _sync_camera()
     player.visible = travel_mode=="walking"
     var moving:bool=travel_playing if external_clock else playback.is_playing
-    player.set_walk_state(heading, moving and heading.length_squared() > 0.2)
-    covered = _masked(foot)
+    if _room_alpha>.48:
+        heading=Lobby.project(Lobby.LINGER,_room_turn)-Lobby.project(Lobby.ENTRY,_room_turn)
+        if _room_out: heading=-heading
+    player.set_walk_state(heading,moving and (_room_moving if _room_alpha>.48 else heading.length_squared()>.2))
+    covered = _masked(foot) and _room_alpha<.48
     player.modulate = Color(0.33, 1.0, 0.95, 0.63) if covered else Color.WHITE
 
 # World-space calculations (including occlusion) never depend on the camera.
@@ -164,12 +181,41 @@ func set_local_camera(enabled: bool) -> void:
 func replay_screen_position() -> Vector2:
     return (foot * _map_view_scale + _map_view_offset).round()
 
+func _update_lobby(t:float) -> void:
+    _room_alpha=0
+    _room_push=0
+    _room_in=0
+    _room_moving=false
+    _room_out=false
+    if travel_mode!="walking" or _lobby_start<0 or t<_lobby_start-.7 or t>=_lobby_end+.62: return
+    var a:=_lobby_start
+    var b:=_lobby_end
+    _room_push=smoothstep(a-.7,a+.12,t)*(1.0-smoothstep(b-.08,b+.62,t))
+    if t<a or t>=b:return
+    var fade:=minf(.66,(b-a)*.22)
+    var walk_len:=minf(1.44,(b-a)*.31)
+    _room_alpha=smoothstep(a,a+fade,t)*(1.0-smoothstep(b-fade,b,t))
+    _room_in=smoothstep(a,a+walk_len,t)*(1.0-smoothstep(b-walk_len,b,t))
+    _room_out=t>b-walk_len
+    _room_moving=t<a+walk_len or _room_out
+    var k:=cached_index
+    while k>0 and float(points[k][2])>a+.0001:k-=1
+    while k>0:
+        var direction:=foot-screen_points[k-1]
+        if direction.length_squared()>2:
+            _room_turn=Lobby.turn_for_heading(direction)
+            break
+        k-=1
+
 func _sync_camera() -> void:
-    _map_view_scale=FOLLOW_ZOOM if local_camera else 1.0
-    _map_view_offset=follow_offset(foot) if local_camera else Vector2.ZERO
+    var base_zoom:=FOLLOW_ZOOM if local_camera else 1.0
+    _map_view_scale=lerpf(base_zoom,3.15,_room_push)
+    var extent:=VIEW.size*_map_view_scale
+    _map_view_offset=(VIEW.size*.5-foot*_map_view_scale).clamp(VIEW.size-extent,Vector2.ZERO).round()
     if is_instance_valid(player):
-        player.position=replay_screen_position()
-        player.scale=Vector2.ONE * (_actor_world_scale * _map_view_scale)
+        var indoors:=Lobby.project(Lobby.ENTRY.lerp(Lobby.LINGER,_room_in),_room_turn)
+        player.position=replay_screen_position().lerp(indoors,_room_alpha).round()
+        player.scale=Vector2.ONE * (_actor_world_scale * lerpf(_map_view_scale,3.15,_room_alpha))
 
 # Use the baked projection, with a small readability floor. Historical saves
 # without projection metadata get the same look without regenerating the map.
@@ -251,9 +297,14 @@ func _draw() -> void:
         draw_rect(Rect2(Vector2.ZERO+Vector2(-11,-4),Vector2(6,4)),Color("#17282e"))
         draw_rect(Rect2(Vector2.ZERO+Vector2(6,-4),Vector2(6,4)),Color("#17282e"))
     draw_set_transform(Vector2.ZERO)
-    draw_style_box(_pill(Color("#11242d")) ,Rect2(26,23,279,91))
+    if _room_alpha>.001:
+        Lobby.paint(self,font,_room_turn,_room_alpha)
+        draw_circle(Lobby.project(Lobby.ENTRY.lerp(Lobby.LINGER,_room_in),_room_turn),5.5,Color(1.,.85,.56,_room_alpha),false,1.1,true)
+    var headline:="万达大厅 · 室内示意" if _room_alpha>.52 else city_name+" · "+("像素回放" if stage_caption.is_empty() else stage_caption)
+    var title_width:=font.get_string_size(headline,HORIZONTAL_ALIGNMENT_LEFT,-1,26).x
+    draw_style_box(_pill(Color("#11242d")),Rect2(26,23,clampf(title_width+40,279,610),91))
     draw_string(font,Vector2(47,53),"LIFELOG RPG     /     0 KEY",HORIZONTAL_ALIGNMENT_LEFT,-1,14,ICE)
-    draw_string(font,Vector2(47,91),city_name+" · "+("像素回放" if stage_caption.is_empty() else stage_caption),HORIZONTAL_ALIGNMENT_LEFT,-1,26,Color.WHITE)
+    draw_string(font,Vector2(47,91),headline,HORIZONTAL_ALIGNMENT_LEFT,560,26,Color.WHITE)
     draw_style_box(_pill(Color("#11242d")),Rect2(1041,26,214,41))
     draw_string(font,Vector2(1061,53),"%s · %.2f km" % [{"walking":"步行","bicycling":"骑车","driving":"开车"}.get(travel_mode,"路线"),meters/1000.0],HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color.WHITE)
     if external_clock:
@@ -265,7 +316,7 @@ func _draw() -> void:
     draw_style_box(_pill(Color("#11242d")),Rect2(24,695,1232,71))
     draw_string(font,Vector2(995,732),"%05.1f / %.1f 秒" % [playback.current_time,duration],HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color.WHITE)
     var attribution := "地图数据 © OpenStreetMap contributors · 离线生成"
-    if not building_release.is_empty() or art_source.begins_with("tinyworlds-"):
+    if not building_release.is_empty() or art_source in ["tinyworlds-regional-original","tinyworlds-westlake-original"]:
         attribution = "© OpenStreetMap contributors · Overture Maps Foundation"
     if not height_layer.is_empty(): attribution += " · CNBH-10m 楼高估算"
     if art_source.begins_with("tinyworlds-"): attribution += " · Tinyworlds 原画"

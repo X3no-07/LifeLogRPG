@@ -1,0 +1,128 @@
+"""Run the original Tinyworlds pixel renderer locally against downloaded OSM."""
+import json
+import math
+import os
+import shutil
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+from .westlake_art import Frame, WIDTH, HEIGHT, _map_point
+
+
+def _positive(v, maximum=400):
+    try:
+        p=float(str(v).strip().removesuffix("m"))
+        if math.isfinite(p) and 0<p<=maximum:
+            return p
+    except (TypeError,ValueError):
+        pass
+    return None
+
+
+def _props(obj):
+    return {t.get("k"):t.get("v","") for t in obj.findall("tag")}
+
+
+def local_features(osm, xml=None):
+    green,water,roads,buildings=[],[],[],[]
+    for f in osm.get("green",[])+osm.get("ground",[]):
+        if len(f["nodes"])>=3:green.append({"nodes":f["nodes"],"kind":f.get("kind","park")})
+    for f in osm.get("water",[]):
+        pts=f.get("nodes",[])
+        closed=len(pts)>=4 and pts[0]==pts[-1]
+        if closed or (len(pts)>=2 and f.get("type")=="river"):
+            water.append({"nodes":pts,"holes":[p for p in f.get("holes",[]) if len(p)>=4 and p[0]==p[-1]],"area":closed})
+    for f in osm.get("roads",[]):
+        tags=f.get("tags") or {}
+        roads.append({"kind":f.get("highway_type","road"),"nodes":f["nodes"],
+                      "bridge":tags.get("bridge") not in (None,"no"),"width":_positive(tags.get("width"),60)})
+    for f in osm.get("buildings",[]):
+        pts=f.get("nodes") or []
+        if len(pts)<4 or pts[0]!=pts[-1] or f.get("part"):continue
+        tags=f.get("tags") or {}
+        buildings.append({"nodes":pts,"kind":tags.get("building:use") or tags.get("building") or f.get("class"),
+           "height":_positive(tags.get("height")) or _positive(f.get("height_m")),
+           "floors":_positive(tags.get("building:levels"),100),"roof_shape":tags.get("roof:shape"),
+           "roof_height":_positive(tags.get("roof:height")),"facade_color":tags.get("building:colour"),
+           "facade_material":tags.get("building:material"),"roof_color":tags.get("roof:colour")})
+    trees=[]
+    if xml:
+        root=ET.fromstring(xml)
+        all_nodes={n.get("id"):(float(n.get("lon")),float(n.get("lat"))) for n in root.iter("node")}
+        for n in root.iter("node"):
+            if n.find("tag[@k='natural'][@v='tree']") is not None:trees.append(all_nodes[n.get("id")])
+        for w in root.iter("way"):
+            t=_props(w)
+            if t.get("railway") in ("rail","light_rail","tram","narrow_gauge"):
+                path=[all_nodes[n.get("ref")] for n in w.iter("nd") if n.get("ref") in all_nodes]
+                if len(path)>=2:roads.append({"kind":"tram" if t["railway"]=="tram" else "rail","nodes":path,"bridge":t.get("bridge") not in (None,"no")})
+            veg=t.get("natural") or t.get("landuse")
+            if veg in ("wood","forest","scrub","grassland","wetland","meadow","farmland","sand"):
+                path=[all_nodes[n.get("ref")] for n in w.iter("nd") if n.get("ref") in all_nodes]
+                if len(path)>=4 and path[0]==path[-1]:
+                    green.append({"nodes":path,"kind":"crop" if veg=="farmland" else veg})
+    return {"green":green,"water":water,"roads":roads,"buildings":buildings,"trees":trees}
+
+
+def _clip_band(base,front,pts,scale,radius):
+    mask=Image.new("1",base.size)
+    d=ImageDraw.Draw(mask)
+    r=max(2,radius*scale*math.sqrt(2))
+    ry=r*.5
+    for a,b in zip(pts,pts[1:]):
+        dx,dy=b[0]-a[0],(b[1]-a[1])*2
+        l=math.hypot(dx,dy)
+        if l>0:
+            ox,oy=-dy*r/l,dx*ry/l
+            d.polygon([(a[0]+ox,a[1]+oy),(b[0]+ox,b[1]+oy),(b[0]-ox,b[1]-oy),(a[0]-ox,a[1]-oy)],fill=1)
+    for x,y in pts:d.ellipse((x-r,y-ry,x+r,y+ry),fill=1)
+    bg=Image.new("RGBA",base.size,"#24373a");bg.paste(base,mask=mask)
+    fg=Image.new("RGBA",front.size);fg.paste(front,mask=mask)
+    return bg,fg
+
+
+def make_frame(route,osm,entry,buffer_m=0):
+    from .modes.zero_key_text import _read_osm
+    root=Path(__file__).resolve().parent.parent
+    node=root/"node"/"node.exe" if os.name=="nt" else shutil.which("node")
+    script=root/"runtime_tinyworlds"/"build_region.mjs"
+    if not node or not Path(node).is_file() or not script.is_file():
+        raise ValueError("Tinyworlds 渲染组件不全。请完整解压新的 Windows 试玩包。")
+    bounds=entry.get("bbox")
+    if not isinstance(bounds,list) or len(bounds)!=4 or not all(type(v) in (int,float) and math.isfinite(v) for v in bounds):
+        raise ValueError("地区地图没有有效边界，请重新下载。")
+    w,s,e,n=bounds
+    if not all(w-.0002<=x<=e+.0002 and s-.0002<=y<=n+.0002 for x,y in route):
+        raise ValueError("路线出了已下载范围，请调整路线或另下载附近地区。")
+    features=local_features(osm,_read_osm(Path(entry["map_path"])))
+    with tempfile.TemporaryDirectory(prefix="lifelog-tinyworlds-") as work:
+        d=Path(work)
+        inp=d/"job.json"
+        inp.write_text(json.dumps({**features,"bounds":bounds,"route":route},separators=(",",":")),encoding="utf-8")
+        try:
+            r=subprocess.run([str(node),str(script),str(inp),str(d)],capture_output=True,timeout=50,
+                              creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            if r.returncode:raise ValueError("Tinyworlds 未能画出该区，请缩短路线或重新下载。")
+            out=json.loads((d/"scene.json").read_text(encoding="utf-8"))
+            geo,rect=out["geo"],out["rect"]
+            def project(pos):
+                x,y=_map_point(*pos,geo)
+                return x-rect["x0"],y-rect["y0"]
+            ground=Image.frombytes("RGBA",(WIDTH,HEIGHT),(d/"ground.rgba").read_bytes())
+            front=Image.frombytes("RGBA",(WIDTH,HEIGHT),(d/"front.rgba").read_bytes())
+            # Tinyworlds uses ocean as the initial ground kind. A missing map
+            # area must not depict water: crop the raster to verified coverage.
+            cover=Image.new("1",ground.size)
+            ImageDraw.Draw(cover).polygon([project(p) for p in ((w,s),(e,s),(e,n),(w,n))],fill=1)
+            backdrop=Image.new("RGBA",ground.size,"#25373a")
+            inside=Image.new("RGBA",ground.size,"#25373a");inside.alpha_composite(ground)
+            backdrop.paste(inside,mask=cover)
+            overlay=Image.new("RGBA",front.size);overlay.paste(front,mask=cover);front=overlay
+            if buffer_m:backdrop,front=_clip_band(backdrop,front,list(map(project,route)),geo["k"],buffer_m)
+            return Frame(backdrop,front,project,geo["kz"])
+        except subprocess.TimeoutExpired:
+            raise ValueError("Tinyworlds 绘图超时，请缩短路线。") from None

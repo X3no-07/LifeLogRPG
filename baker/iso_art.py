@@ -5,8 +5,14 @@ from baker.building_art import art
 from baker.building_style import archetype
 
 W,H=800,489
-def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(),locked_events=False):
+def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(),locked_events=False,downloaded_region=None):
     route=[(p["lon"],p["lat"]) for p in plan["waypoints"]]
+    if downloaded_region:
+        from .desktop_tinyworlds import make_frame
+        frame=make_frame(route,osm,downloaded_region,buffer_m)
+        return _write_map(plan,osm,duration,city,path,route,frame.project,frame.ground,frame.foreground,
+            "",events,locked_events,art_source="tinyworlds-downloaded-original",
+            vertical_pixels_per_metre=frame.vertical_pixels_per_metre)
     if not buffer_m:
         from .westlake_art import open_frame, open_region_frame
         frame = open_frame(route) if city == "杭州" else None

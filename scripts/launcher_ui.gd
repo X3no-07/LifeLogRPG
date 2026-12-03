@@ -8,6 +8,7 @@ signal history_requested
 signal history_replay_requested(job: String)
 signal search_requested(query: String)
 signal review_approved(places: Array)
+signal regional_download_requested(details: Dictionary)
 signal pin_map_requested(focus: Dictionary)
 signal pin_added(point: Dictionary, remember: bool)
 const OLD_INK := Color("#13232c")
@@ -148,6 +149,7 @@ func _build_form() -> void:
     form_stage=body
     body.add_theme_constant_override("separation", 14)
     _form_views.add_child(body)
+    _build_region_downloader()
     var top_row:=HBoxContainer.new()
     body.add_child(top_row)
     top_row.add_child(_label("生成回放",30,WHITE))
@@ -155,6 +157,9 @@ func _build_form() -> void:
     history_button=_button("历史存档")
     history_button.pressed.connect(func(): history_requested.emit())
     top_row.add_child(history_button)
+    var map_download_button:=_button("下载地图")
+    map_download_button.pressed.connect(_open_region_downloader)
+    top_row.add_child(map_download_button)
     hint=_label("输入日记，识别地点并确认路线。无需 Key。",15,MUTED)
     hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     body.add_child(hint)
@@ -225,11 +230,15 @@ func _add_region_options(menu: OptionButton) -> void:
         var override_dir:=OS.get_environment("LIFELOG_DEMO_RUNTIME")
         rt=override_dir if not override_dir.is_empty() else ProjectSettings.globalize_path("res://")
     var data_dir:=rt.path_join("data")
+    var used:=["上海","杭州","济宁"]
+    _read_region_options(menu,data_dir,used)
+    _read_region_options(menu,"user://map-packs",used)
+
+func _read_region_options(menu:OptionButton,data_dir:String,used:Array) -> void:
     var file:=FileAccess.open(data_dir.path_join("regions.json"),FileAccess.READ)
     if file==null or file.get_length()>65536: return
     var data:Variant=JSON.parse_string(file.get_as_text())
     if not data is Dictionary or not data.get("regions") is Array: return
-    var used:=["上海","杭州","济宁"]
     var valid_id:=RegEx.create_from_string("^[a-z][a-z0-9-]{0,38}$")
     for entry in data["regions"]:
         if not entry is Dictionary: continue
@@ -255,8 +264,11 @@ func _switch_city(i:int) -> void:
         hint.text=["输入日记，识别地点并确认路线。无需 Key。","杭州仅覆盖西湖区域。输入日记后可确认路线，无需 Key。","济宁仅覆盖任城试验区域。地点以离线地图的标注为准。"][i]
     else:
         previous_example=str(_region_options[i-3].get("example","")).substr(0,600)
+        if previous_example.is_empty() and _city_value(i)=="南京夫子庙":
+            previous_example="从南京夫子庙步行到江南贡院。"
         example_button.text="填入地区示例"
         hint.text="使用已安装的地区地图包，识别地点和回放不需要 Key。"
+    example_button.disabled=previous_example.is_empty()
     if diary.text==old_example:
         diary.text=previous_example
     _sync_submit()
@@ -841,3 +853,114 @@ func _close_history() -> void:
     history_view.hide()
     form_stage.show()
     history_button.grab_focus()
+
+
+var _regions_popup: ConfirmationDialog
+var _regions_name: LineEdit
+var _regions_lon: LineEdit
+var _regions_lat: LineEdit
+var _regions_radius: SpinBox
+var _regions_status: Label
+const REGION_PRESETS := [
+    ["南京夫子庙",118.78815,32.01768],
+    ["北京王府井",116.41175,39.91445],
+    ["青岛栈桥",120.31595,36.06004],
+    ["成都宽窄巷子",104.0544,30.6647],
+    ["济宁万达周边",116.5997,35.4087]]
+func _build_region_downloader() -> void:
+    _regions_popup=ConfirmationDialog.new()
+    _regions_popup.title="下载地区地图 · 0 Key"
+    _regions_popup.min_size=Vector2i(540,365)
+    _regions_popup.get_ok_button().text="下载并保存"
+    _regions_popup.get_cancel_button().text="返回"
+    _regions_popup.dialog_close_on_escape=false
+    _regions_popup.dialog_hide_on_ok=false
+    _regions_popup.confirmed.connect(_submit_region_download)
+    add_child(_regions_popup)
+    var v:=VBoxContainer.new()
+    v.add_theme_constant_override("separation",10)
+    _regions_popup.add_child(v)
+    var intro:=_label("先下载附近的路网和地图数据，再用 Tinyworlds 画图。",16,WHITE)
+    intro.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+    v.add_child(intro)
+    var privacy:=_label("首次联网只请求所选坐标范围，不上传日记。下载后可离线回放。",14,MUTED)
+    privacy.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+    v.add_child(privacy)
+    var quick:=OptionButton.new()
+    quick.add_item("选择公开景点示例 / 自填坐标")
+    for vinfo in REGION_PRESETS: quick.add_item(vinfo[0])
+    quick.item_selected.connect(func(i:int):
+        if i>0:
+            _regions_name.text=REGION_PRESETS[i-1][0]
+            _regions_lon.text=str(REGION_PRESETS[i-1][1])
+            _regions_lat.text=str(REGION_PRESETS[i-1][2]))
+    v.add_child(quick)
+    _regions_name=LineEdit.new()
+    _regions_name.placeholder_text="本地名称，例如 南京夫子庙"
+    _regions_name.max_length=22
+    v.add_child(_regions_name)
+    var coords:=HBoxContainer.new()
+    v.add_child(coords)
+    _regions_lon=LineEdit.new()
+    _regions_lon.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    _regions_lon.placeholder_text="WGS84 经度"
+    coords.add_child(_regions_lon)
+    _regions_lat=LineEdit.new()
+    _regions_lat.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    _regions_lat.placeholder_text="WGS84 纬度"
+    coords.add_child(_regions_lat)
+    var r:=HBoxContainer.new()
+    r.add_child(_label("下载半径（公里）",15,WHITE))
+    _regions_radius=SpinBox.new()
+    _regions_radius.min_value=.6
+    _regions_radius.max_value=2
+    _regions_radius.step=.1
+    _regions_radius.value=1
+    r.add_child(_regions_radius)
+    v.add_child(r)
+    var source:=_label("数据：© OpenStreetMap contributors / ODbL，按当前地图标注。",13,MUTED)
+    source.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+    v.add_child(source)
+    _regions_status=_label("",14,MUTED)
+    _regions_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+    v.add_child(_regions_status)
+    _regions_popup.canceled.connect(func():
+        if busy: cancel_requested.emit())
+
+func _open_region_downloader() -> void:
+    if busy:return
+    _regions_status.text=""
+    _regions_popup.get_ok_button().disabled=false
+    _regions_popup.popup_centered(Vector2i(560,374))
+
+func _submit_region_download() -> void:
+    var x:=_regions_lon.text.strip_edges()
+    var y:=_regions_lat.text.strip_edges()
+    if busy:return
+    if not x.is_valid_float() or not y.is_valid_float() or _regions_name.text.strip_edges().length()<2:
+        region_job_message("请填地区名和有效的 WGS84 经度、纬度。",true)
+        return
+    _regions_radius.apply()
+    _regions_popup.get_ok_button().disabled=true
+    regional_download_requested.emit({"area_name":_regions_name.text,"lon":x.to_float(),"lat":y.to_float(),"radius":_regions_radius.value})
+
+func region_job_message(message:String,error:bool) -> void:
+    if not is_instance_valid(_regions_status): return
+    _regions_status.text=message
+    _regions_status.add_theme_color_override("font_color",ERROR if error else MUTED)
+    if error:_regions_popup.get_ok_button().disabled=false
+
+func install_region_result(entry:Dictionary,cached:bool) -> void:
+    _regions_popup.hide()
+    while city.item_count>3:city.remove_item(city.item_count-1)
+    _region_options.clear()
+    _add_region_options(city)
+    for i in range(3,city.item_count):
+        if _city_value(i)==entry.get("city"):
+            city.select(i)
+            _switch_city(i)
+            break
+    var counts:Dictionary=entry.get("stats",{})
+    show_status(("%s · 已可离线用 · %.2f MB · %d 条道路 / %d 个建筑要素" % [
+        "已复用缓存" if cached else "地图下载完成",float(entry.get("bytes",0))/1048576.0,
+        int(counts.get("roads",0)),int(counts.get("buildings",0))]))

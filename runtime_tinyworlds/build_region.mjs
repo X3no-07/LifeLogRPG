@@ -1,0 +1,137 @@
+/** Adapt downloaded OSM vectors into original MIT Tinyworlds renderer arrays. */
+import fs from "node:fs";
+import path from "node:path";
+import {makeGeo,makeProjection} from "./upstream/projection.js";
+import {sceneFrom} from "./upstream/render/scene.js";
+import {ChunkRenderer} from "./upstream/render/chunk.js";
+import {binRect} from "./upstream/render/bin.js";
+import {buildPalette,TRANSPARENT} from "./upstream/render/palette.js";
+import {PolySink,LineSink} from "./upstream/scene/sinks.js";
+import {hashString,rand} from "./upstream/scene/hash.js";
+import {chooseStyle,OHIO_RIVER} from "./upstream/scene/styles.js";
+
+const [input,out] = process.argv.slice(2);
+const job=JSON.parse(fs.readFileSync(input,"utf8"));
+const W=1440,H=880;
+const [west,south,east,north]=job.bounds;
+const lon0=(west+east)/2,lat0=(south+north)/2;
+const init=makeProjection(makeGeo(lon0,lat0,0,.5));
+const raw=job.route.map(v=>init.toMap(...v));
+const limits=(p,i)=>[Math.min(...p.map(a=>a[i])),Math.max(...p.map(a=>a[i]))];
+const [ax,bx]=limits(raw,0),[ay,by]=limits(raw,1);
+// Short strolls on small downloaded packs can use a tighter camera framing.
+const coverage=Math.max(.6,(north-south)*111.195/3);
+const zoomFit=Math.min(Math.max(1,Math.min(1.60,1/coverage)),1220/Math.max(1,bx-ax),675/Math.max(1,by-ay));
+const geo=makeGeo(lon0,lat0,0,.5*zoomFit);
+const proj=makeProjection(geo);
+const route=job.route.map(p=>proj.toMap(...p));
+const [xx0,xx1]=limits(route,0),[yy0,yy1]=limits(route,1);
+const rect={x0:Math.round((xx0+xx1-W)/2),y0:Math.round((yy0+yy1-H)/2-14),w:W,h:H};
+
+const sink=new PolySink(), vol=new PolySink(), lines=new LineSink(), groundKinds=[];
+const bArrays={base:[],top:[],roofH:[],roofShape:[],wall:[],roof:[],glass:[],pattern:[],flags:[],seed:[],ridge:[],center:[],area:[]};
+const pt=(p)=>proj.toMap(...p);
+function addPoly(holder,rings) {
+  const valid=rings.filter(p=>Array.isArray(p)&&p.length>=3);
+  if(!valid.length)return false;
+  holder.begin();
+  for(const r of valid) holder.ring(r.flatMap(pt),r.length);
+  holder.end();
+  return true;
+}
+const G={land:1,industrial:3,construction:5,crop:7,scrub:10,wetland:11,park:12,cemetery:13,
+ forest:14,wood:14,lawn:15,grass:15,grassland:15,meadow:15,garden:16,sand:17,pitch:22,playground:27,
+ pedestrian:28,plaza:28,parking:29,lake:30,swimming_pool:31,path:33,rail:34,service:35,road:36,major:37,highway:38};
+const knownBox=[[west,south],[east,south],[east,north],[west,north],[west,south]];
+addPoly(sink,[knownBox]);groundKinds.push(G.land);
+for(const f of job.green) {
+  if(addPoly(sink,[f.nodes])) groundKinds.push(G[f.kind]??G.park);
+}
+for(const f of job.water) {
+  if(f.area) {if(addPoly(sink,[f.nodes,...f.holes]))groundKinds.push(G[f.kind]??G.lake);}
+  else if(f.nodes.length>=2) lines.add(f.nodes.flatMap(pt),f.nodes.length,G.lake,f.width??4,0);
+}
+function street(type) {
+  if(type==="rail"||type==="tram")return [G.rail,3.4];
+  if(type==="motorway"||type==="trunk")return [G.highway,14];
+  if(type==="primary"||type==="secondary")return [G.major,type==="primary"?17:14];
+  if(type==="pedestrian")return [G.plaza,7];
+  if(type==="service")return [G.service,4.5];
+  if(["footway","path","cycleway","track","steps","bridleway"].includes(type))return [G.path,2.6];
+  if(["construction","proposed","raceway"].includes(type))return null;
+  return [G.road,10];
+}
+for(const f of job.roads){
+  const key=f.kind.replace(/_link$/,"");
+  const spec=street(key);
+  if(!spec||f.nodes.length<2)continue;
+  let [kind,width]=spec;
+  if(f.kind.endsWith("_link"))width*=.6;
+  if(f.width>2&&f.width<60)width=f.width;
+  lines.add(f.nodes.flatMap(pt),f.nodes.length,kind,width,f.bridge?1:0);
+}
+for(const f of job.buildings) {
+  const ps=f.nodes;
+  if(ps.length<3)continue;
+  const grid=ps.map(p=>proj.toGrid(...p));
+  let area=0,cx=0,cy=0,max=0,dx=1,dy=0;
+  for(let i=0;i<ps.length;i++){
+    const j=(i+1)%ps.length;
+    area+=grid[i][0]*grid[j][1]-grid[i][1]*grid[j][0];
+    const a=pt(ps[i]),b=pt(ps[j]);cx+=a[0]/ps.length;cy+=a[1]/ps.length;
+    const d=Math.hypot(b[0]-a[0],b[1]-a[1]);
+    if(d>max){max=d;dx=(b[0]-a[0])/d;dy=(b[1]-a[1])/d;}
+  }
+  area=Math.abs(area/2);
+  if(area<4)continue;
+  const seed=hashString(String(f.id??ps[0].join(",")));
+  const cls=f.kind&&f.kind!=="yes"?f.kind:null;
+  const h=Math.min(350,f.height || (f.floors ? 3.3*f.floors+1 : area<42 ? 3.0 : 6+rand(seed,9)*5));
+  const style=chooseStyle({seed,area,cls,subtype:null,height:h,base:0,
+    roofShape:f.roof_shape??null,roofHeight:f.roof_height??null,
+    facadeColor:f.facade_color??null,facadeMaterial:f.facade_material??null,roofColor:f.roof_color??null},OHIO_RIVER);
+  if(!addPoly(vol,[ps,...(f.holes??[])]))continue;
+  const roofH=Math.max(0,Math.min(style.roofH??0,h-1));
+  bArrays.base.push(0);
+  bArrays.top.push(proj.rise(h-roofH));
+  bArrays.roofH.push(proj.rise(roofH));
+  for(const n of ["roofShape","wall","roof","glass","pattern"]) bArrays[n].push(style[n]);
+  bArrays.flags.push(0);bArrays.seed.push(seed);
+  bArrays.ridge.push(dx,dy);bArrays.center.push(cx,cy);bArrays.area.push(area);
+}
+const trees=job.trees.flatMap(pt);
+const cell=40,cols=401,rows=401,p0=-8000,q0=-8000;
+const fog=new Float32Array(cols*rows);
+for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+  const q=q0+(y+.5)*cell,p=p0+(x+.5)*cell;
+  const [lon,lat]=proj.toLonLat(...proj.gridToMap(p,q));
+  const inside=lon>=west&&lon<=east&&lat>=south&&lat<=north;
+  fog[y*cols+x]=inside?0:Math.max(Math.abs(lon-Math.max(west,Math.min(east,lon)))*90000,Math.abs(lat-Math.max(south,Math.min(north,lat)))*111195)+150;
+}
+const b={};
+for(const [key,value] of Object.entries(bArrays)){
+  const type=key==="seed"?Uint32Array:["roofShape","wall","roof","glass","pattern","flags"].includes(key)?Uint8Array:Float32Array;
+  b["vol."+key]=type.from(value);
+}
+const scene=sceneFrom({arrays:{...sink.arrays("ground"),"ground.kind":Uint8Array.from(groundKinds),...lines.arrays("lines"),
+ ...vol.arrays("vol"),...b,"trees.xy":Float32Array.from(trees),"trees.kind":Uint8Array.from(job.trees.map(p=>hashString(String(p))&255)),
+ "cab.start":Uint32Array.of(0),"cab.xyz":new Float32Array(),"cab.kind":new Uint8Array(),"cab.bbox":new Float32Array(),
+ "fog.d":fog},meta:{geo,bounds:{minX:rect.x0,minY:rect.y0,maxX:rect.x0+W,maxY:rect.y0+H},flora:"temperate",
+ fog:{p0,q0,cell,cols,rows,start:120,end:490}}});
+const renderer=new ChunkRenderer(scene);
+const indices=renderer.render(binRect(scene,rect));
+const pal=buildPalette().rgba;
+const ground=new Uint32Array(indices.length),front=new Uint32Array(indices.length);
+let visible=0;
+for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+ const n=y*W+x, map=(rect.y0+y-renderer.sy0)*renderer.SW+rect.x0+x-renderer.sx0;
+ if(indices[n]===TRANSPARENT)continue;
+ visible++;
+ ground[n]=pal[indices[n]];
+ if(renderer.obj[map]>0&&renderer.hb[map]>=3)front[n]=ground[n];
+}
+if(visible<2000)throw Error("No useful Tinyworlds pixels");
+fs.writeFileSync(path.join(out,"ground.rgba"),Buffer.from(ground.buffer));
+fs.writeFileSync(path.join(out,"front.rgba"),Buffer.from(front.buffer));
+fs.writeFileSync(path.join(out,"scene.json"),JSON.stringify({geo,rect,buildings:scene.vol.count,
+ pipeline:"Tinyworlds ChunkRenderer / upstream 0d48a72688875b9642dca48ea63405f0704e40de"}));

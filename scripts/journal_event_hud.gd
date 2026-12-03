@@ -64,6 +64,7 @@ func update(events:Array,time:float) -> void:
     var speech:=str(row.get("kind",""))=="speech"
     var title:=("%s · 日记原话" if speech else "%s · 到站停留") % str(row.get("stop","地点"))
     var message:="「%s」" % str(row.get("text","")) if speech else "在这里停一会儿，随后继续出发。"
+    if not speech and row.get("room")=="wanda_lobby":message="在大厅停留，离开后接着走原路线。"
     var key:=title+"\n"+message
     if key!=_current:
         _title.text=title
