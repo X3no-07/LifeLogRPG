@@ -146,3 +146,5 @@ python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json da
 日记可写「从第二食堂步行到中国海洋大学崂山校区图书馆。小周说：“前面就是图书馆。”」；也支持用 `【姓名】说：` 显式指定 NPC。NPC 和主角共用同一张 16×16 角色图集，按称呼稳定选用四套发型、衣服及小配饰之一；台词仍是日记原文，未命名或「我说」不会新增人物。这些造型不表示真实人物外貌。
 
 四套 NPC 现已提供与主角共用的四向走路动画（每个方向三张不同姿势，按四帧循环、8 FPS）。回放里的对话 NPC 仍站着说话；走路帧并未接入跟随、进场或离场行为。可用 Godot 运行 `godot --path . --script res://tools/npc_walk_preview.gd` 检查全套走路帧。
+
+济宁两校区便携数据包可运行 `python tools/prepare_jining_school_aliases.py <runtime/data/regions.json>` 写入学校全名。确认路线时，两个校名对应附近真实公共道路点，不代表校门或校园内通行。

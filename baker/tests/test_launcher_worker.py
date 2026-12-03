@@ -35,3 +35,28 @@ def test_unexpected_internal_errors_are_safe(tmp_path):
         assert main([str(request)])==1
     data=json.loads((tmp_path/"result.json").read_text())
     assert not data["ok"] and "PRIVATE DIARY" not in data["message"]
+
+
+def test_bundled_school_alias_uses_only_the_registered_road_pins(tmp_path):
+    import json
+    from baker.launcher_worker import _bundled_place_aliases
+    from baker.diary_events import mask_quotes
+    regions = tmp_path / "regions"
+    regions.mkdir()
+    source = regions / "jining-schools.osm.gz"
+    source.touch()
+    title = "济宁两校区"
+    school = "济宁学院附属中学总校（太白路）"
+    road = "总校附近太白路"
+    pin = {"name": road, "osm": "30120261203001", "kind": "pin"}
+    (tmp_path/"regions.json").write_text(json.dumps({"regions": [{
+        "city": title, "id": "jining-schools", "renderer": "tinyworlds",
+        "example_pins": [pin], "example_aliases": {school: road},
+    }]}),encoding="utf-8")
+    masked = mask_quotes(f'从{school}出发，我说：“{school}。”')
+    cooked, aliases = _bundled_place_aliases(masked, source, title, [pin])
+    assert aliases == [road] and cooked.startswith(f"从{road}出发")
+    assert cooked.count(road) == 1
+    for chosen in ([], [{**pin,"osm":"1"}]):
+        assert _bundled_place_aliases(masked, source, title, chosen) == (masked, [])
+    assert _bundled_place_aliases(masked, source, "济宁", [pin]) == (masked, [])

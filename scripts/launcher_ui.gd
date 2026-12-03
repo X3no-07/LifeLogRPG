@@ -347,11 +347,17 @@ func _build_form() -> void:
 
 var _region_options: Array[Dictionary] = []
 var _bundled_example_pins: Dictionary = {}
+var _bundled_example_aliases: Dictionary = {}
 
 func bundled_example_pins(city_name:String, diary_text:String) -> Array:
     # Pins are shipped with the app, not supplied by downloaded/user manifests.
     var pins:Array=_bundled_example_pins.get(city_name,[])
-    return pins.filter(func(p): return diary_text.contains(str(p["name"])))
+    var aliases: Dictionary=_bundled_example_aliases.get(city_name,{})
+    return pins.filter(func(p):
+        if diary_text.contains(str(p["name"])): return true
+        for label in aliases:
+            if aliases[label]==p["name"] and diary_text.contains(label): return true
+        return false)
 
 
 func _add_region_options(menu: OptionButton) -> void:
@@ -389,6 +395,13 @@ func _read_region_options(menu:OptionButton,data_dir:String,used:Array,bundled:b
                 if label is String and label.length() in range(2,37) and osm is String and osm.is_valid_int() and (lon is float or lon is int) and (lat is float or lat is int):
                     safe.append({"name":label,"osm":osm,"kind":"pin","category":"user_pin","lon":lon,"lat":lat})
             _bundled_example_pins[key]=safe
+            var aliases: Variant=entry.get("example_aliases")
+            if aliases is Dictionary and aliases.size()<=20:
+                var valid: Dictionary={}
+                for label in aliases:
+                    if label is String and label.length() in range(4,61) and aliases[label] is String:
+                        valid[label]=aliases[label]
+                _bundled_example_aliases[key]=valid
         _region_options.append(entry)
         menu.add_item(str(entry.get("title",key)).substr(0,40))
         if _region_options.size()>=100: break
@@ -1182,6 +1195,8 @@ func show_review(data:Dictionary) -> void:
         review_note.text="同名地点未自动选用：%s。请搜索确认。" % "、".join(notes)
     elif bool(data.get("truncated",false)):
         review_note.text="地点过多，只列出前 10 个。可以删除或拆成几段日记。"
+    elif not data.get("bundled_aliases",[]).is_empty():
+        review_note.text="校名对应校区附近的公共道路点，不是校门或教学楼。请确认列表里的起终点。"
     elif bool(data.get("road_hint",false)):
         review_note.text="日记里的「沿某路」不会自动变成必经条件；可搜索道路，选择其中一个路段。"
     else:

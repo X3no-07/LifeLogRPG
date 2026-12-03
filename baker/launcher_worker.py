@@ -43,6 +43,37 @@ def _map_file(request):
     return cached
 
 
+def _bundled_place_aliases(text, map_path, city, pins):
+    """Resolve only declared bundled aliases to matching registered public-road pins."""
+    if map_path.parent.name != "regions" or not isinstance(pins, list):
+        return text, []
+    import re
+    from .regional_map import tinyworlds_region
+    entry=tinyworlds_region(map_path.parent.parent, city)
+    if not entry or Path(entry["map_path"]) != map_path:
+        return text, []
+    aliases=entry.get("example_aliases")
+    if not isinstance(aliases,dict) or len(aliases)>20:
+        return text, []
+    # Never replace names unless the matching bundled waypoint is active.
+    declared={p.get("name"):p.get("osm") for p in entry.get("example_pins",[]) if isinstance(p,dict)}
+    active={p.get("name") for p in pins if isinstance(p,dict) and p.get("kind")=="pin"
+            and declared.get(p.get("name")) and p.get("osm")==declared[p["name"]]}
+    chosen={a:b for a,b in aliases.items() if isinstance(a,str) and 4<=len(a)<=60
+            and isinstance(b,str) and b in active}
+    if not chosen:
+        return text, []
+    expression="|".join(re.escape(a) for a in sorted(chosen,key=lambda a:(-len(a),a)))
+    applied=[]
+    def replace(match):
+        old=match.group()
+        new=chosen[old]
+        if new not in applied:
+            applied.append(new)
+        return new
+    return re.sub(expression,replace,text),applied
+
+
 def _review(request):
     from .route_review import open_index
     action=request["action"]
@@ -53,13 +84,18 @@ def _review(request):
     limit=600 if action=="preview" else 60
     if not isinstance(raw,str) or not 1<=len(raw.strip())<=limit:
         raise LauncherError("请填写有效日记或搜索地点。")
-    with open_index(_map_file(request)) as index:
-        index.add_pins(request.get("pins",[]))
+    map_path=_map_file(request)
+    pins=request.get("pins",[])
+    with open_index(map_path) as index:
+        index.add_pins(pins)
         if action=="preview":
             from .diary_events import mask_quotes
             from .multimodal import annotate
             diary_route=mask_quotes(raw.strip())
+            diary_route,aliases=_bundled_place_aliases(diary_route,map_path,request["city"],pins)
             result=index.preview(diary_route)
+            if aliases:
+                result["bundled_aliases"]=aliases
             annotate(diary_route,result["stops"])
             return result
         return {"candidates":index.search(raw.strip())}
