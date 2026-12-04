@@ -84,3 +84,68 @@ def test_candidate_labels_distinguish_station_and_park():
     assert _type_label({"osm_key":"railway","osm_value":"station"})=="车站"
     assert _type_label({"osm_key":"leisure","osm_value":"park"})=="公园"
     assert _type_label({"category":"amenity","type":"university"})=="大学"
+
+
+def test_nature_suggestions_keep_offline_feature_ids_and_bounds(tmp_path):
+    xml = b"""<osm><bounds minlon="120.00" minlat="35.70" maxlon="120.05" maxlat="35.75"/>
+      <node id="1" lon="120.01" lat="35.71"/>
+      <node id="2" lon="120.03" lat="35.71"/>
+      <node id="3" lon="120.03" lat="35.73"/>
+      <node id="4" lon="120.01" lat="35.73"/>
+      <node id="5" lon="120.02" lat="35.72"><tag k="name" v="Summit"/><tag k="natural" v="peak"/></node>
+      <node id="6" lon="120.025" lat="35.725"><tag k="name" v="Restaurant"/><tag k="amenity" v="restaurant"/></node>
+      <node id="7" lon="120.04" lat="35.735"><tag k="name:zh" v="Island"/><tag k="place" v="island"/></node>
+      <node id="8" lon="120.06" lat="35.74"><tag k="name" v="Outside peak"/><tag k="natural" v="peak"/></node>
+      <node id="9" lon="120.03" lat="35.74"><tag k="natural" v="peak"/></node>
+      <way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
+        <tag k="name" v="Campus"/><tag k="amenity" v="university"/></way>
+      <way id="11"><nd ref="1"/><nd ref="2"/><nd ref="3"/><nd ref="4"/><nd ref="1"/>
+        <tag k="name" v="Lake"/><tag k="natural" v="water"/><tag k="water" v="lake"/></way>
+      <relation id="20"><member type="node" ref="7" role="island"/>
+        <tag k="name" v="Islands"/><tag k="place" v="archipelago"/></relation>
+      <relation id="21"><member type="way" ref="11" role="outer"/>
+        <tag k="name" v="Park"/><tag k="leisure" v="park"/></relation>
+      <relation id="22"><member type="relation" ref="20" role="island"/>
+        <tag k="name" v="Nested islands"/><tag k="place" v="archipelago"/></relation>
+    </osm>"""
+    ident = "pack-0123456789abcd"
+    map_path = tmp_path / "regions" / (ident + ".osm.gz")
+    map_path.parent.mkdir()
+    map_path.write_bytes(gzip.compress(xml))
+    save_focus(tmp_path, {"id": ident}, {"osm_type": "way", "osm_id": "10"})
+    with open_index(map_path) as index:
+        data = local_places(index, map_path)
+        places = data["places"]
+        by_name = {p["name"]: p for p in places}
+        assert data["bounded"]
+        assert [p["name"] for p in places if p["featured_nature"]] == [p["name"] for p in places[:6]]
+        assert by_name["Summit"]["scope"] == "校内/边界内" and by_name["Summit"]["category_label"] == "山峰"
+        assert by_name["Islands"]["scope"] == "附近" and by_name["Islands"]["category_label"] == "群岛"
+        assert by_name["Nested islands"]["osm"] == "22"
+        assert by_name["Lake"]["category"] == "lake" and by_name["Park"]["kind"] == "relation"
+        assert "Outside peak" not in by_name and all(p["osm"] != "9" for p in places)
+        assert index.search("Islands")[0]["osm"] == "20"
+        selected = index.select([by_name["Lake"], by_name["Islands"]])
+        assert [(data[1], data[2]) for _, data in selected] == [("way", 11), ("relation", 20)]
+
+
+def test_nature_suggestions_never_claim_download_bounds_without_metadata(tmp_path):
+    path = tmp_path / "unknown.osm"
+    path.write_text("""<osm><node id="7" lon="120.04" lat="35.735">
+        <tag k="name" v="Bay"/><tag k="natural" v="bay"/></node></osm>""")
+    with open_index(path) as index:
+        assert local_places(index, path) == {"places": [], "bounded": False}
+        assert index.search("Bay")[0]["category"] == "bay"
+
+
+def test_bounded_overpass_query_captures_named_natural_geometry_only():
+    from baker.download_regions import build_query
+
+    bbox = "(35.7,120.0,35.75,120.05)"
+    query = build_query((120.0, 35.7, 120.05, 35.75))
+    named = '[~"^name(:zh(-Hans)?)?$"~"."]'
+    for tag, value in (("place", "archipelago"), ("natural", "peak"), ("leisure", "nature_reserve"),
+                       ("boundary", "national_park")):
+        assert any(line.startswith(f'nwr["{tag}"') and value in line and named in line and bbox in line
+                   for line in query.splitlines())
+    assert ".geometry >>" in query

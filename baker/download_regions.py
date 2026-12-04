@@ -42,6 +42,7 @@ def bbox_at(lon,lat,radius):
 def build_query(bounds):
     west,south,east,north=bounds
     b=f"({south},{west},{north},{east})"
+    named='[~"^name(:zh(-Hans)?)?$"~"."]'
     return f'''[out:xml][timeout:35][maxsize:67108864];
 (
 way["highway"]{b};
@@ -55,6 +56,10 @@ way["railway"]{b};
 way["amenity"]{b};
 way["shop"]{b};
 way["tourism"]{b};
+nwr["place"~"^(island|islet|archipelago)$"]{named}{b};
+nwr["natural"~"^(peak|hill|ridge|arete|volcano|mountain_range|saddle|water|bay|beach|cape|peninsula)$"]{named}{b};
+nwr["leisure"~"^(park|garden|nature_reserve)$"]{named}{b};
+nwr["boundary"="national_park"]{named}{b};
 relation["type"="multipolygon"]["natural"="water"]{b};
 relation["type"="multipolygon"]["landuse"]{b};
 relation["type"="multipolygon"]["building"]{b};

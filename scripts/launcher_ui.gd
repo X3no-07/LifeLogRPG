@@ -1552,7 +1552,7 @@ func _build_local_places(body: VBoxContainer) -> void:
     body.add_child(_local_places_panel)
     var bar:=HBoxContainer.new()
     _local_places_panel.add_child(bar)
-    var toggle:=_button("本机常用地点")
+    var toggle:=_button("附近常用地点")
     toggle.toggle_mode=true
     _local_toggle=toggle
     bar.add_child(toggle)
@@ -1628,7 +1628,7 @@ func show_local_places(label:String,result:Array,bounded:bool) -> void:
     if label!=_city_value(city.selected) or label!=_local_places_city: return
     _local_places=result
     if not result.is_empty(): _local_toggle.button_pressed=true
-    _local_places_state.text="边界内 / 附近 · %d 项" % result.size() if bounded else "本机区域内 · %d 项" % result.size()
+    _local_places_state.text="边界内 / 附近 · %d 项" % result.size() if bounded else "地图范围内 · %d 项" % result.size()
     if result.is_empty(): _local_places_state.text="本机地图没有可推荐的命名地点。"
     _refresh_local_places()
 
@@ -1659,7 +1659,10 @@ func _refresh_local_places() -> void:
         if outside: nearby+=1
         else: inside+=1
         _visible_local_places.append(row)
-        _local_place_list.add_item("%s · %s · %s" % [title,category_names.get(row.get("category",""),"地点"),row.get("scope","区域内")])
+        var kind:=str(row.get("category_label",""))
+        if kind.is_empty(): kind=category_names.get(row.get("category",""),"地点")
+        var scope:=str(row.get("scope","区域内"))
+        _local_place_list.add_item("%s · %s · %s" % [title,kind,"范围内" if scope=="区域内" else scope])
         if _visible_local_places.size()>=20: break
     for choose in _place_pick_buttons: choose.disabled=true
     if _visible_local_places.is_empty() and not q.is_empty():

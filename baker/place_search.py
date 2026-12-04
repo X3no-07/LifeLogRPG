@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .download_regions import _atomic, bbox_at
-from .zero_key import meters
+from .zero_key import NATURE_LABELS, meters
 
 PHOTON = "https://photon.komoot.io/api/"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
@@ -303,7 +303,7 @@ def _rings(index, map_path):
         paths[role].append(nodeids)
     result = {role: [[index.nodes[n] for n in ring] for ring in _join_rings(lines)]
               for role, lines in paths.items()}
-    return result if result["outer"] else None
+    return {**result, "focus": (kind, int(ident))} if result["outer"] else None
 
 
 def _inside_ring(point, ring):
@@ -315,14 +315,23 @@ def _inside_ring(point, ring):
     return result
 
 
+# Prioritize distinctive map features, then parks/small water features. This is not footfall data.
+DISTINCT_NATURE = set(NATURE_LABELS) - {"park", "garden", "pond", "water"}
+CATEGORY_LABELS = {**NATURE_LABELS, "university": "大学", "college": "学院", "school": "学校",
+                   "restaurant": "餐厅", "cafe": "咖啡馆", "square": "广场", "library": "图书馆",
+                   "transport_station": "车站", "bus_stop": "公交站", "attraction": "景点",
+                   "viewpoint": "观景点", "museum": "博物馆", "shopping": "购物中心"}
+
 def local_places(index, map_path):
     root = getattr(index, "root", None)
     if root is None:  # The optional Shanghai's full-city DB is not a small downloaded area.
         return {"places": [], "bounded": False}
     area = root.find("bounds")
     bounds = _numbers([area.get(k) for k in ("minlon", "minlat", "maxlon", "maxlat")], 4) if area is not None else None
+    if not bounds or not (bounds[0] < bounds[2] and bounds[1] < bounds[3]):
+        return {"places": [], "bounded": False}
     polygon = _rings(index, map_path)
-    center = ((bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2) if bounds else (0, 0)
+    center = ((bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2)
     out, seen = [], set()
     from .route_review import _choice
     # Prefer CJK keys on duplicate names; the exact (name, OSM identity) is kept for route review.
@@ -332,9 +341,9 @@ def local_places(index, map_path):
             _, kind, ident, point, category = source
             if (kind, ident) in seen:
                 continue
-            if bounds and not (bounds[0] <= point[0] <= bounds[2] and bounds[1] <= point[1] <= bounds[3]):
+            if not (bounds[0] <= point[0] <= bounds[2] and bounds[1] <= point[1] <= bounds[3]):
                 continue
-            if polygon and kind == "relation" and category == "university":
+            if polygon and (kind, ident) == polygon["focus"] and category == "university":
                 continue
             seen.add((kind, ident))
             scope = "区域内"
@@ -342,12 +351,20 @@ def local_places(index, map_path):
                 inside = any(_inside_ring(point, r) for r in polygon["outer"]) and not any(
                     _inside_ring(point, r) for r in polygon["inner"])
                 scope = "校内/边界内" if inside else "附近"
-            distance = round(meters(center, point)) if bounds else 0
-            out.append({**_choice(name, source), "scope": scope, "distance": distance})
-    out.sort(key=lambda p: (p["scope"] == "附近", p["category"] not in PREFERRED, p["distance"], p["name"]))
+            distance = round(meters(center, point))
+            out.append({**_choice(name, source), "scope": scope, "distance": distance,
+                        "featured_nature": category in NATURE_LABELS,
+                        "category_label": CATEGORY_LABELS.get(category, "")})
+
+    def priority(p):
+        category = p["category"]
+        return (0 if category in DISTINCT_NATURE else 1 if p["featured_nature"] else
+                2 if category in PREFERRED else 3, p["distance"], p["name"], p["osm"])
+
+    out.sort(key=priority)
     # Leave room for nearby results even if the selected site has many named amenities.
     if polygon:
         inside = [p for p in out if p["scope"] != "附近"][:180]
         nearby = [p for p in out if p["scope"] == "附近"][:140]
-        out = inside + nearby
+        out = sorted(inside + nearby, key=priority)
     return {"places": out[:320], "bounded": bool(polygon)}

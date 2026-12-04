@@ -35,6 +35,39 @@ def tags(e):
     return {t.get("k"): t.get("v") for t in e.findall("tag")}
 
 
+NATURE_LABELS = {
+    "archipelago": "群岛", "island": "岛屿", "islet": "小岛", "peak": "山峰", "hill": "丘陵",
+    "ridge": "山脊", "mountain_range": "山脉", "saddle": "鞍部", "volcano": "火山",
+    "lake": "湖泊", "reservoir": "水库", "pond": "池塘", "lagoon": "潟湖", "water": "水域",
+    "park": "公园", "garden": "花园", "nature_reserve": "自然保护区", "national_park": "国家公园",
+    "bay": "海湾", "beach": "海滩", "cape": "海角", "peninsula": "半岛",
+}
+
+
+def nature_category(t):
+    """Classify a real OSM tag or attribute, never a guessed category based on its name."""
+    place, natural = t.get("place"), t.get("natural")
+    if place in {"archipelago", "island", "islet"}:
+        return place
+    if natural in {"peak", "hill", "ridge", "mountain_range", "saddle", "volcano",
+                   "lake", "bay", "beach", "cape", "peninsula"}:
+        return natural
+    if natural == "arete":
+        return "ridge"
+    if t.get("boundary") == "national_park":
+        return "national_park"
+    if t.get("leisure") in {"park", "garden", "nature_reserve"}:
+        return t["leisure"]
+    if t.get("landuse") == "reservoir":
+        return "reservoir"
+    if natural == "water" and t.get("water") not in {
+        "river", "canal", "stream", "ditch", "drain", "basin", "wastewater", "sewage"
+    }:
+        water = t.get("water")
+        return water if water in {"lake", "reservoir", "pond", "lagoon"} else "water"
+    return None
+
+
 def poi_names(t, kind):
     """Index named, mappable places; keep transport distinct from residential areas."""
     tourism=t.get("tourism","")
@@ -47,7 +80,10 @@ def poi_names(t, kind):
     railway=t.get("railway","")
     public_transport=t.get("public_transport","")
     scenic=tourism in {"attraction","museum","viewpoint","gallery","zoo","theme_park"}
-    if scenic:
+    natural_kind=nature_category(t)
+    if natural_kind:
+        category,score=natural_kind,4
+    elif scenic:
         category=tourism
         score=5 if tourism=="viewpoint" and kind=="node" else 4
     elif leisure in {"park","garden"} or historic or place=="square" or amenity in {"arts_centre","theatre","library","place_of_worship"}:
@@ -87,6 +123,27 @@ def parse_osm(root):
         int(w.get("id")): [int(n.get("ref")) for n in w.findall("nd")]
         for w in root.findall("way")
     }
+    relations = {int(r.get("id")): r for r in root.findall("relation")}
+
+    def relation_geometry(obj, include_members=False, seen=None, depth=0):
+        """A group can have named island nodes or nested member relations, not only outer ways."""
+        seen = set() if seen is None else seen
+        ident = int(obj.get("id"))
+        if ident in seen or depth >= 6 or len(seen) >= 128:
+            return
+        seen.add(ident)
+        for m in obj.iterfind("member"):
+            if m.get("role") in {"inner", "label", "admin_centre"}:
+                continue
+            ref = int(m.get("ref"))
+            kind = m.get("type")
+            if kind == "way" and (include_members or m.get("role") in {"outer", ""}):
+                yield from (nodes[n] for n in way_ref.get(ref, ()) if n in nodes)
+            elif include_members and kind == "node" and ref in nodes:
+                yield nodes[ref]
+            elif include_members and kind == "relation" and ref in relations:
+                yield from relation_geometry(relations[ref], True, seen, depth + 1)
+
     blocked = set()
     for n in root.findall("node"):
         t = tags(n)
@@ -135,14 +192,8 @@ def parse_osm(root):
                         old = graph[u].get(v)
                         if not old or length * factor < old[0]:
                             graph[u][v] = (length * factor, length, ident)
-        elif obj.tag == "relation":
-            geom = [
-                nodes[n]
-                for m in obj.findall("member")
-                if m.get("type") == "way" and m.get("role") in ("outer", "")
-                for n in way_ref.get(int(m.get("ref")), [])
-                if n in nodes
-            ]
+        elif obj.tag == "relation" and any(poi_names(t, obj.tag)):
+            geom = list(relation_geometry(obj, bool(nature_category(t))))
         if not geom:
             continue
         center = tuple(sum(v) / len(geom) for v in zip(*geom))
