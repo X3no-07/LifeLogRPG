@@ -52,3 +52,25 @@ def test_satellite_layer_is_a_source_polygon_without_old_parcel_paint():
                                           {"kind":"shopfront","nodes":BLDG}])
     assert [f["subtype"] for f in rows["land_cover"]] == ["grass"]
     assert rows["land_use"] == []
+
+
+def test_canopy_points_stay_in_observed_tree_cover_and_avoid_water_and_buildings():
+    from shapely.geometry import Polygon
+    extent=[[120.002,36.002],[120.019,36.002],[120.019,36.019],[120.002,36.019],[120.002,36.002]]
+    hole=[[120.015,36.003],[120.017,36.003],[120.017,36.007],[120.015,36.007],[120.015,36.003]]
+    features=[{"kind":"forest","nodes":extent,"holes":[hole]},{"kind":"meadow","nodes":WEST}]
+    data={"water":[{"type":"ocean","nodes":WEST}],"buildings":[{"nodes":BLDG}]}
+    a,_=convert(XML,BBOX,scene_data=data,supplemental_surfaces=features)
+    b,_=convert(XML,BBOX,scene_data=data,supplemental_surfaces=features)
+    assert a==b
+    trees=rings([p for p in a["land"] if p.get("tree_source")=="canopy"])
+    forest=Polygon(extent,[hole]); sea=Polygon(WEST); roof=Polygon(BLDG)
+    assert 8500>len(trees)>50
+    assert all(forest.contains(p) and not sea.covers(p) and not roof.covers(p) for p in trees)
+
+
+def test_only_explicit_tree_row_becomes_a_row_not_road_or_meadow():
+    xml=XML.replace("</osm>",'<way id="8"><nd ref="2"/><nd ref="3"/><tag k="natural" v="tree_row"/></way></osm>')
+    rows,_=convert(xml,BBOX,scene_data={},supplemental_surfaces=[{"kind":"meadow","nodes":WEST}])
+    assert [row["kind"] for row in rows["land"]]==["land","tree","tree_row"]
+    assert not any(x.get("tree_source")=="canopy" for x in rows["land"])

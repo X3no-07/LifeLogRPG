@@ -2,9 +2,9 @@
 
 The files in `upstream/` are the small, unmodified compiled dependency closure
 from [Tinyworlds 0d48a72](https://github.com/nihey/tinyworlds/tree/0d48a72688875b9642dca48ea63405f0704e40de),
-with its MIT license and a SHA-256 manifest. The application passes real regional
+with its MIT license and a SHA-256 manifest. LifeLog disables the Philadelphia rule that plants street trees without map evidence. It passes mapped tree points, tree rows, and illustrative locations restricted to mapped woods or WorldCover tree-cover polygons. The application passes real regional
 geometry through the original scene builder: roads and line paint rules, decks,
-street-tree density, terrain categories, building/extrusion/facade defaults,
+tree sprites and mapped-row spacing, terrain categories, building/extrusion/facade defaults,
 palette and light/shadow behavior all come from upstream. Philadelphia-specific
 landmark overrides are disabled rather than applying American landmark
 identities to Chinese locations. `region_config.mjs` provides only the new
@@ -28,8 +28,7 @@ geographic window, projection and those regional boundaries.
 
 The adapter does not fetch artwork or data. It converts supplied, already cached
 layers to local Parquet, substitutes a signed local `LOAD` for upstream's one
-extension-install bootstrap, and builds shaded art in a temporary directory. It
-does not change upstream road, building, vegetation, or render rules. Source
+extension-install bootstrap, and builds shaded art in a temporary directory. Its regional inputs and configuration do not modify the upstream source files. Source
 attribution for the artwork remains the geometry providers used for the
 particular region; the bundled algorithms themselves are Tinyworlds MIT.
 

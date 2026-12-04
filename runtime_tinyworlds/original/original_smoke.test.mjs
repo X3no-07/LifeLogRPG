@@ -43,8 +43,27 @@ test("original scene builds roads and facades and renders completely offline",()
         const meta=JSON.parse(fs.readFileSync(path.join(out,"scene.json")));
         assert.equal(meta.upstream,UPSTREAM_COMMIT);
         assert.ok(meta.roads>0&&meta.buildings>=1);
+        assert.equal(meta.trees,0,"the residential road must not seed trees");
         assert.equal(fs.statSync(path.join(out,"ground.rgba")).size,320*240*4);
         const front=fs.readFileSync(path.join(out,"front.rgba"));
         assert.ok(front.some((v,i)=>i%4===3&&v>0),"foreground has building pixels");
+    }finally{fs.rmSync(root,{recursive:true,force:true})}
+});
+
+test("marked trees and tree rows survive original scene building",()=>{
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),"lifelog-tree-marked-"));
+    try{
+        const src=path.join(root,"job.json"), out=path.join(root,"out"), j=structuredClone(job);
+        j.layers.land.push(
+            {kind:"tree",subtype:"tree",geo:JSON.stringify({type:"Point",coordinates:[120.3706,36.0667]})},
+            {kind:"tree_row",subtype:"tree",geo:JSON.stringify({type:"LineString",
+                coordinates:[[120.3706,36.0669],[120.3712,36.0669]]})}
+        );
+        fs.writeFileSync(src,JSON.stringify(j));
+        const proc=spawnSync(process.execPath,[fileURLToPath(new URL("./render.mjs",import.meta.url)),src,out],
+            {encoding:"utf8",timeout:20000,env:{...process.env,HTTP_PROXY:"http://127.0.0.1:1",HTTPS_PROXY:"http://127.0.0.1:1"}});
+        assert.equal(proc.status,0,proc.stderr);
+        const meta=JSON.parse(fs.readFileSync(path.join(out,"scene.json")));
+        assert.ok(meta.trees>1,"explicit point and row were accepted");
     }finally{fs.rmSync(root,{recursive:true,force:true})}
 });

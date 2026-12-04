@@ -12,6 +12,7 @@ export const CITY={...tinyphl,
     // These are city-specific real features, not street-art algorithms.
     heightFixes:{},heightCaps:[],landmarks:{},statues:[],curated:[],sights:undefined,
     suspensions:[],bridgeStyles:{},riverBridges:false,
+    trees:{...tinyphl.trees,street:undefined,census:undefined},
     areas:()=>({districts:[],hoods:[]}),sources:[],walk:false,
 };
 export const DIRS=paths;
