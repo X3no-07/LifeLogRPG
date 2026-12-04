@@ -8,18 +8,25 @@ SIMPLE=b'''<osm version="0.6"><node id="1" lat="34.26" lon="108.94" user="person
 <node id="2" lat="34.2601" lon="108.9401"><tag k="name" v="Example"/></node>
 <way id="3"><nd ref="1"/><nd ref="2"/><tag k="highway" v="footway"/></way></osm>'''
 
+def empty_overture(_xml, bounds):
+    return {"version":1,"release":"2026-11-18.0","bbox":list(bounds),"additions":[],"height_updates":{},
+            "stats":{"candidate_footprints":0,"new_footprints":0,"with_height_or_floors":0}}
+
+
 def test_on_demand_registration_reuse_and_privacy(tmp_path):
     base=dict(area_name="钟楼一带",lon=108.94,lat=34.26,radius=.8,region_cache=str(tmp_path))
     hits=[]
     def one(bounds):
         hits.append(bounds)
         return SIMPLE
-    saved=install(base,lambda _s:None,one)
-    reused=install(base,lambda _s:None,one)
+    saved=install(base,lambda _s:None,one,overture_fetch=empty_overture)
+    reused=install(base,lambda _s:None,one,overture_fetch=lambda *_:pytest.fail("cached sidecar reused"))
     assert len(hits)==1 and not saved["cached"] and reused["cached"]
     fn=map_file(tmp_path,"钟楼一带",tmp_path)
     assert fn.is_file() and b"user=" not in gzip.decompress(fn.read_bytes())
     assert saved["entry"]["stats"]["roads"]==1
+    assert saved["overture_release"] == reused["overture_release"] == "2026-11-18.0"
+    assert saved["overture_buildings"] == 0
 
 def test_invalid_request_and_provider_failure_not_installed(tmp_path):
     with pytest.raises(ValueError):bbox_at(108,35,40)
@@ -92,10 +99,36 @@ def test_clean_small_pack_direct_osm_then_backup(tmp_path, monkeypatch, direct_o
 
     monkeypatch.setattr(dl.urllib.request, "urlopen", opened)
     req=dict(area_name="自选测试区域",lon=108.94,lat=34.26,radius=1,region_cache=str(tmp_path),prefer_direct_osm=True)
-    result=install(req,stages.append,terrain_fetch=lambda _: {"version":1,"profile":"regional-art","surfaces":[]})
+    result=install(req,stages.append,terrain_fetch=lambda _: {"version":1,"profile":"regional-art","surfaces":[]},overture_fetch=empty_overture)
     assert calls[0].startswith("https://api.openstreetmap.org/api/0.6/map?bbox=")
     assert len(calls)==(1 if direct_ok else 2)
     assert ("download_backup" in stages)==(not direct_ok)
     if not direct_ok:
         assert calls[1].startswith(dl.APIS[0])
     assert result["entry"]["source"]==("OpenStreetMap API / ODbL" if direct_ok else "OpenStreetMap / Overpass")
+
+
+def test_required_overture_failure_preserves_existing_pack(tmp_path):
+    import json
+    from baker.overture_region import sidecar
+
+    req=dict(area_name="校区一带",lon=108.94,lat=34.26,radius=.8,region_cache=str(tmp_path))
+    stages=[]
+    def failed(*_):
+        raise ValueError("Overture 下载失败")
+    with pytest.raises(ValueError,match="Overture 下载失败"):
+        install(req,stages.append,lambda _:SIMPLE,overture_fetch=failed)
+    assert stages[-1]=="download_overture"
+    assert not (tmp_path/"regions.json").exists()
+    assert not list((tmp_path/"regions").iterdir())
+
+    initial=install(req,stages.append,lambda _:SIMPLE,overture_fetch=empty_overture)
+    fn=map_file(tmp_path,"校区一带",tmp_path)
+    catalog=tmp_path/"regions.json"
+    state=fn.read_bytes(),catalog.read_bytes()
+    sidecar(fn).write_bytes(b"broken gzip")
+    with pytest.raises(ValueError,match="Overture 下载失败"):
+        install(req,stages.append,lambda _:pytest.fail("legacy map should be kept"),overture_fetch=failed)
+    assert (fn.read_bytes(),catalog.read_bytes())==state
+    upgraded=install(req,stages.append,lambda _:pytest.fail("legacy map should be kept"),overture_fetch=empty_overture)
+    assert upgraded["cached"] and upgraded["overture_buildings"]==0 and upgraded["entry"]==initial["entry"]

@@ -20,7 +20,9 @@ def test_worldcover_is_optional_and_updates_without_refetching_osm(tmp_path):
     stages=[]
     def unavailable(_bbox):
         raise OSError("offline")
-    first=install(request,stages.append,lambda _:XML,unavailable)
+    from baker.overture_region import build_layer
+    first=install(request,stages.append,lambda _:XML,unavailable,
+                  overture_fetch=lambda xml,bounds:build_layer(xml,bounds,"2026-11-18.0",[]))
     assert first["landcover"]=="osm" and not first["cached"]
     assert stages[-1]=="download_landcover"
     def overpass_should_not_be_called(_): raise AssertionError("OSM already cached")

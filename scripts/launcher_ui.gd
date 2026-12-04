@@ -1913,7 +1913,7 @@ func _build_region_downloader() -> void:
         if busy: cancel_requested.emit()
         _regions_popup.hide())
     heading.add_child(back)
-    var privacy:=_label("联网时只发搜索词和地图范围，不发日记。地图数据来自 OpenStreetMap，卫星地表来自 ESA。",13,MUTED)
+    var privacy:=_label("联网时只发搜索词和地图范围，不发日记。地图下载包含 OpenStreetMap 和 Overture 建筑；卫星地表来自 ESA。",13,MUTED)
     privacy.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(privacy)
     _build_place_search(v)
@@ -1969,7 +1969,7 @@ func _build_region_downloader() -> void:
     coords.add_child(_regions_lat)
     _regions_lon.text_changed.connect(func(_value:String): _sync_region_range())
     _regions_lat.text_changed.connect(func(_value:String): _sync_region_range())
-    var source:=_label("数据：© OpenStreetMap contributors / ODbL，按当前地图标注。",13,MUTED)
+    var source:=_label("数据：© OpenStreetMap contributors / ODbL · Overture Maps Foundation。",13,MUTED)
     source.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(source)
     _regions_status=_label("",14,MUTED)
@@ -2099,6 +2099,8 @@ func install_region_result(entry:Dictionary,cached:bool,landcover:String="osm") 
             break
     var counts:Dictionary=entry.get("stats",{})
     var surface_note:="卫星地表已缓存" if landcover=="worldcover" else "地表仅用 OSM 标注"
+    if entry.has("overture_release"):
+        surface_note+=" · Overture 已核对，新增 %d 个轮廓" % int(entry.get("overture_buildings",0))
     show_status(("%s · 已可离线用 · %.2f MB 路网和地物 · %d 条道路 / %d 个建筑要素 · %s" % [
         "已复用缓存" if cached else "地图下载完成",float(entry.get("bytes",0))/1048576.0,
         int(counts.get("roads",0)),int(counts.get("buildings",0)),surface_note]))

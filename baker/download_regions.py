@@ -192,7 +192,23 @@ def _terrain_status(map_file, bounds, progress, fetch):
         return {"landcover":"osm","landcover_bytes":0}
 
 
-def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None):
+def _overture_status(map_file, xml, bounds, progress, fetch):
+    from .overture_region import cached_status, fetch_layer, pack_layer, sidecar, summary
+    path=sidecar(map_file)
+    cached=cached_status(path,bounds)
+    if cached is not None:
+        return cached
+    progress("download_overture")
+    try:
+        data=(fetch or fetch_layer)(xml,bounds)
+        packed=pack_layer(data,bounds)
+        _atomic(path,packed)
+    except (OSError,ImportError) as exc:
+        raise ValueError("Overture 建筑补充未能保存或缺少下载组件。已有地图不会被覆盖。") from exc
+    return summary(data,len(packed))
+
+
+def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None,overture_fetch=None):
     name=request.get("area_name","")
     if not isinstance(name,str) or not LABEL.fullmatch(name.strip()):
         raise ValueError("请给地图取一个 2–22 字的本地名称。")
@@ -214,17 +230,21 @@ def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None):
         if entry.get("city")==name and entry.get("id")!=ident:
             raise ValueError("此名称已保存了另一片区域，请另取名。")
         if entry.get("id")==ident and filename.is_file():
+            with gzip.open(filename,"rb") as f:
+                xml=f.read(MAX_XML+1)
+            xml,_=validate_snapshot(xml,bounds)
+            overture=_overture_status(filename,xml,bounds,progress,overture_fetch)
+            if any(entry.get(k)!=v for k,v in overture.items()):
+                entry.update(overture)
+                _atomic(root/"regions.json",json.dumps({"regions":regions},ensure_ascii=False,separators=(",",":")).encode())
             water_count=0
             if water_fetch is not None:
                 try:
-                    with gzip.open(filename,"rb") as f:
-                        xml=f.read(MAX_XML+1)
-                    if len(xml)<=MAX_XML:
-                        water_count=complete_water(filename,xml,progress,water_fetch)
+                    water_count=complete_water(filename,xml,progress,water_fetch)
                 except (OSError,ValueError,ET.ParseError,EOFError):
                     pass
             terrain=_terrain_status(filename,bounds,progress,terrain_fetch)
-            return {"entry":entry,"cached":True,"water_areas_repaired":water_count,**terrain}
+            return {"entry":entry,"cached":True,"water_areas_repaired":water_count,**terrain,**overture}
     if len(regions)>=MAX_PACKS:raise ValueError("最多保存 96 个地区地图。")
     root.mkdir(parents=True,exist_ok=True)
     filename.parent.mkdir(parents=True,exist_ok=True)
@@ -244,12 +264,13 @@ def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None):
     progress("validate_download")
     xml,stats=validate_snapshot(raw,bounds)
     packed=gzip.compress(xml,compresslevel=5,mtime=0)
+    overture=_overture_status(filename,xml,bounds,progress,overture_fetch)
     progress("save_region")
     _atomic(filename,packed)
     entry={"city":name,"title":name+" · 已下载","id":ident,"bbox":list(bounds),"bytes":len(packed),
-           "source":source,"stats":stats,"downloaded_at":int(time.time())}
+           "source":source,"stats":stats,"downloaded_at":int(time.time()),**overture}
     out=[x for x in regions if x.get("id")!=ident]+[entry]
     _atomic(root/"regions.json",json.dumps({"regions":out},ensure_ascii=False,separators=(",",":")).encode())
     water_count=complete_water(filename,xml,progress,water_fetch)
     terrain=_terrain_status(filename,bounds,progress,terrain_fetch)
-    return {"entry":entry,"cached":False,"water_areas_repaired":water_count,**terrain}
+    return {"entry":entry,"cached":False,"water_areas_repaired":water_count,**terrain,**overture}
