@@ -48,7 +48,13 @@ def get_pin_map(city, cached, output_dir, request):
     data=parse_overpass(parse_osm_api_xml(xml))
     from .buildings_overlay import augment
     data,building_release=augment(data,city,cached.parent,map_path=cached)
-    if not data.get("roads"): raise ValueError("这片离线地图没有道路，无法选点。")
+    view_only=request.get("action")=="local_map"
+    if not view_only and not data.get("roads"): raise ValueError("这片离线地图没有道路，无法选点。")
+    from .water_repair import cached_water
+    supplement=cached_water(cached)
+    if supplement:
+        complete={p["osm_relation"] for p in supplement}
+        data["water"]=[p for p in data["water"] if p.get("osm_relation") not in complete]+supplement
     size=(1040, min(1000,max(650,round(1040*(n-s)/((e-w)*math.cos(math.radians((s+n)/2)))))))
     width,height=size
     def project(lon,lat): return ((lon-w)/(e-w)*width,(n-lat)/(n-s)*height)
@@ -91,5 +97,11 @@ def get_pin_map(city, cached, output_dir, request):
             if len(labels)>=26: break
     out=output/"pin-map.png"
     pic.save(out)
+    x,y=request.get("lon"),request.get("lat")
+    label=request.get("focus_name")
+    focus={"lon":float(x),"lat":float(y),"name":label[:95]} if (
+        view_only and type(x) in (int,float) and type(y) in (int,float) and w<=x<=e and s<=y<=n
+        and isinstance(label,str) and label.strip()) else {}
     return {"map_path":str(out),"bbox":list(bounds),"building_release":building_release,
+            "preview_only":view_only,"focus":focus,
             "labels":[[name,x/width,y/height,cat] for name,x,y,cat in labels]}

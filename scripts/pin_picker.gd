@@ -10,6 +10,7 @@ var location := Vector2(-1,-1)
 var pressed_at := Vector2.ZERO
 var dragged := false
 var holding := false
+var read_only := false
 
 func load_map(data:Dictionary) -> bool:
     var img:=Image.new()
@@ -21,9 +22,10 @@ func load_map(data:Dictionary) -> bool:
     zoom=1.0
     offset=Vector2.ZERO
     location=Vector2(-1,-1)
-    custom_minimum_size.y=279
+    read_only=bool(data.get("preview_only",false))
+    custom_minimum_size.y=350 if read_only else 279
     clip_contents=true
-    mouse_default_cursor_shape=Control.CURSOR_CROSS
+    mouse_default_cursor_shape=Control.CURSOR_DRAG if read_only else Control.CURSOR_CROSS
     queue_redraw()
     return true
 
@@ -53,6 +55,21 @@ func _zoom_notch(factor:float, at:Vector2) -> void:
 func center_zoom(factor:float) -> void:
     _zoom_notch(factor,size/2.0)
 
+func center_on(lon:float,lat:float) -> void:
+    if picture==null or map_bounds.size()!=4 or size.x<=0.0 or size.y<=0.0: return
+    location=Vector2(inverse_lerp(float(map_bounds[0]),float(map_bounds[2]),lon),
+        inverse_lerp(float(map_bounds[3]),float(map_bounds[1]),lat))
+    if location.x<0.0 or location.y<0.0 or location.x>1.0 or location.y>1.0:
+        location=Vector2(-1,-1)
+        return
+    zoom=1.65
+    offset=Vector2.ZERO
+    var r:=_rectangle()
+    offset=size/2.0-(r.position+r.size*location)
+    _bound()
+    queue_redraw()
+
+
 func _gui_input(event:InputEvent) -> void:
     if picture==null: return
     if event is InputEventMouseButton:
@@ -67,7 +84,7 @@ func _gui_input(event:InputEvent) -> void:
             elif holding:
                 holding=false
                 var r:=_rectangle()
-                if not dragged and r.has_point(event.position):
+                if not read_only and not dragged and r.has_point(event.position):
                     location=(event.position-r.position)/r.size
                     var lon:=lerpf(float(map_bounds[0]),float(map_bounds[2]),location.x)
                     var lat:=lerpf(float(map_bounds[3]),float(map_bounds[1]),location.y)

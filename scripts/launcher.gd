@@ -31,6 +31,7 @@ func _ready() -> void:
     region_search_requested.connect(func(query:String): _run_job("place_lookup",{"query":query}))
     local_places_requested.connect(func(label:String): _run_job("local_places",{"city":label}))
     pin_map_requested.connect(_make_pin_map)
+    local_map_requested.connect(_make_local_map)
     pin_added.connect(_accept_pin)
     if FileAccess.file_exists(PINS_PATH):
         var decoded:Variant=JSON.parse_string(FileAccess.get_file_as_string(PINS_PATH))
@@ -89,6 +90,13 @@ func _make_pin_map(focus:Dictionary) -> void:
     if focus.has("lon") and focus.has("lat"):
         params={"lon":focus["lon"],"lat":focus["lat"],"focus_name":focus.get("name","")}
     _run_job("pin_map",params)
+
+func _make_local_map(area:String,focus:Dictionary) -> void:
+    var extra: Dictionary={"city":area}
+    if focus.has("lon") and focus.has("lat"):
+        extra.merge({"lon":focus["lon"],"lat":focus["lat"],"focus_name":focus.get("name","")})
+    _run_job("local_map",extra)
+
 
 func _pins_for_city() -> Array:
     var known:Variant=_saved_pins.get(_route_city,[])
@@ -175,7 +183,7 @@ func _run_job(op:String, extra:Dictionary={}) -> void:
         return
     var payload:Dictionary={"region_cache":ProjectSettings.globalize_path("user://map-packs"),"action":op,"duration":_duration,"output_dir":output_dir,"city":_route_city}
     if op in ["preview","bake"]: payload["input"]=_draft
-    if op not in ["pin_map","local_places","place_lookup","download_pack"]: payload["pins"]=_pins_for_city()
+    if op not in ["pin_map","local_map","local_places","place_lookup","download_pack"]: payload["pins"]=_pins_for_city()
     payload.merge(extra,true)
     request.store_string(JSON.stringify(payload))
     request.close()
@@ -274,13 +282,14 @@ func _finish_worker(result: Variant) -> void:
     if _op=="search":
         show_found(result)
         return
-    if _op=="pin_map":
+    if _op in ["pin_map","local_map"]:
         var map_path:=str(result.get("map_path","")).replace("\\","/").simplify_path()
         if map_path.get_base_dir()!=_job_dir.path_join("output") or not FileAccess.file_exists(map_path):
             _job_status("无法读取地图预览。",true)
             return
         result["map_path"]=map_path
-        show_pin_map(result)
+        if _op=="local_map": show_local_map(result)
+        else: show_pin_map(result)
         return
     var path := str(result.get("log_path", "")).replace("\\", "/").simplify_path()
     if path.get_base_dir() != _job_dir.path_join("output") or not FileAccess.file_exists(path):

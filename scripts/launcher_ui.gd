@@ -31,6 +31,7 @@ signal regional_download_requested(details: Dictionary)
 signal region_search_requested(query: String)
 signal local_places_requested(label: String)
 signal pin_map_requested(focus: Dictionary)
+signal local_map_requested(area: String, focus: Dictionary)
 signal pin_added(point: Dictionary, remember: bool)
 const OLD_INK := Color("#13232c")
 const SKY := Color("#64B5FF")
@@ -484,6 +485,7 @@ func set_busy(b:bool) -> void:
     if is_instance_valid(_region_use_button): _region_use_button.disabled=b or _region_candidate_list.get_selected_items().is_empty()
     for pick in _place_pick_buttons:
         pick.disabled=b or _local_place_list.get_selected_items().is_empty()
+    if is_instance_valid(_local_map_button): _local_map_button.disabled=b
     duration.editable=not b
     example_button.disabled=b or previous_example.is_empty()
     history_button.disabled=b
@@ -1532,6 +1534,10 @@ var _local_places_panel: VBoxContainer
 var _local_places_details: VBoxContainer
 var _local_toggle: Button
 var _local_place_list: ItemList
+var _local_map_button: Button
+var _local_map_popup: AcceptDialog
+var _local_map_canvas: Control
+var _local_map_caption: Label
 var _local_filter: LineEdit
 var _local_places_state: Label
 var _local_pick_state: Label
@@ -1570,6 +1576,11 @@ func _build_local_places(body: VBoxContainer) -> void:
     var controls:=HBoxContainer.new()
     controls.add_theme_constant_override("separation",6)
     _local_places_details.add_child(controls)
+    _local_map_button=_button("在地图上预览")
+    _local_map_button.tooltip_text="查看离线地图；选中地点后会标在地图上。"
+    _local_map_button.pressed.connect(_ask_local_map)
+    controls.add_child(_local_map_button)
+    _local_place_list.item_activated.connect(func(_i:int): _ask_local_map())
     for role in ["起点","终点"]:
         var choose:=_button("设为"+role)
         choose.pressed.connect(func():
@@ -1654,6 +1665,55 @@ func _refresh_local_places() -> void:
     if _visible_local_places.is_empty() and not q.is_empty():
         _local_place_list.add_item("未找到对应地名")
         _local_place_list.set_item_selectable(0,false)
+
+func _ask_local_map() -> void:
+    var area:=_city_value(city.selected)
+    if busy or area.is_empty(): return
+    var i:=_selected(_local_place_list)
+    var focus: Dictionary=_visible_local_places[i] if i>=0 and i<_visible_local_places.size() else {}
+    local_map_requested.emit(area,focus)
+
+func _build_local_map_popup() -> void:
+    _local_map_popup=AcceptDialog.new()
+    _local_map_popup.title="本机地图预览"
+    _local_map_popup.ok_button_text="关闭"
+    _local_map_popup.min_size=Vector2i(640,465)
+    add_child(_local_map_popup)
+    var box:=VBoxContainer.new()
+    box.add_theme_constant_override("separation",8)
+    _local_map_popup.add_child(box)
+    _local_map_caption=_label("",16,WHITE)
+    _local_map_caption.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+    box.add_child(_local_map_caption)
+    _local_map_canvas=PinPicker.new()
+    _local_map_canvas.size_flags_vertical=Control.SIZE_EXPAND_FILL
+    _local_map_canvas.custom_minimum_size=Vector2(0,350)
+    box.add_child(_local_map_canvas)
+    var bar:=HBoxContainer.new()
+    box.add_child(bar)
+    var more:=_button("＋")
+    more.pressed.connect(func(): _local_map_canvas.center_zoom(1.35))
+    bar.add_child(more)
+    var less:=_button("－")
+    less.pressed.connect(func(): _local_map_canvas.center_zoom(1.0/1.35))
+    bar.add_child(less)
+    var credit:=_label("滚轮缩放，拖动看周边。© OpenStreetMap contributors",13,MUTED)
+    bar.add_child(credit)
+
+func show_local_map(data:Dictionary) -> void:
+    if not is_instance_valid(_local_map_popup): _build_local_map_popup()
+    if not _local_map_canvas.load_map(data):
+        show_status("无法显示这张本机地图。",true)
+        return
+    var focus: Dictionary=data.get("focus",{})
+    _local_map_caption.text=str(focus.get("name","")) if not focus.is_empty() else "当前下载的地图范围"
+    if not str(data.get("building_release","")).is_empty():
+        _local_map_caption.text+=" · 补充建筑 © Overture Maps Foundation"
+    show_status("")
+    _local_map_popup.popup_centered(Vector2i(751,543))
+    if not focus.is_empty():
+        _local_map_canvas.call_deferred("center_on",float(focus["lon"]),float(focus["lat"]))
+
 
 func _choose_local_stop(role:String,row:Dictionary) -> void:
     if busy or row.is_empty(): return
