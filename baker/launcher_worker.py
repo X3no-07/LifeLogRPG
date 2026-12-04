@@ -233,6 +233,9 @@ def main(argv: Optional[list] = None) -> int:
                     result={"ok":True,**install(request,progress)}
                     from .place_search import save_focus
                     save_focus(request["region_cache"], result["entry"], request.get("place_focus"))
+                elif request.get("action")=="delete_pack":
+                    from .download_regions import remove_pack
+                    result={"ok":True,**remove_pack(request)}
                 elif request.get("action")=="place_lookup":
                     from .download_regions import cache_path
                     from .place_search import find_places

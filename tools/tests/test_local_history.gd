@@ -114,5 +114,40 @@ func _test() -> void:
         app.history_play.pressed.emit()
         _verify(is_instance_valid(app._replay_scene) and app._worker_pid==-1,"Second saved replay also opens without worker")
         if is_instance_valid(app._replay_scene): app._replay_scene.return_requested.emit()
+    if "--delete-history-fixture" in OS.get_cmdline_user_args():
+        await process_frame
+        var cache:="user://map-packs/regions"
+        var test_file:=cache.path_join("pack-123456789abcde.osm.gz")
+        DirAccess.make_dir_recursive_absolute(cache)
+        var test_map:=FileAccess.open(test_file,FileAccess.WRITE)
+        test_map.store_string("isolated placeholder, not a real downloaded map")
+        test_map.close()
+        _write("user://map-packs/regions.json",{"regions":[{"id":"pack-123456789abcde","city":"验收地图"}]})
+        app._reset_region_options()
+        app.city.select(app.city.item_count-1)
+        app._sync_remove_map()
+        _verify(app._delete_map_button.visible,"Downloaded map has a delete button")
+        app._delete_map_button.pressed.emit()
+        var map_dialog:Variant=app.get_children().back()
+        _verify(map_dialog is ConfirmationDialog and "验收地图" in map_dialog.dialog_text,"Map delete requires confirmation")
+        map_dialog.canceled.emit()
+        await process_frame
+        _verify(FileAccess.file_exists(test_file),"Cancel leaves the selected map unchanged")
+        app.history_list.select(0)
+        app.history_delete.pressed.emit()
+        var replay_dialog:Variant=app.get_children().back()
+        _verify(replay_dialog is ConfirmationDialog and "甲公交站" in replay_dialog.dialog_text,"Replay delete requires confirmation")
+        replay_dialog.confirmed.emit()
+        await process_frame
+        _verify(HISTORY.inspect(TRAVEL).is_empty() and HISTORY.inspect(WALK,true).has("path"),"Only selected replay is removed")
+        _verify(FileAccess.file_exists(test_file),"Removing a replay leaves maps unchanged")
+        app._delete_map_button.pressed.emit()
+        map_dialog=app.get_children().back()
+        map_dialog.confirmed.emit()
+        var attempts:=0
+        while app.busy and attempts<150:
+            await create_timer(0.06).timeout
+            attempts+=1
+        _verify(not FileAccess.file_exists(test_file) and HISTORY.inspect(WALK,true).has("path"),"Removing a map leaves replay intact")
     print("HISTORY CHECKS: ",checks-failed,"/",checks)
     quit(1 if failed else 0)

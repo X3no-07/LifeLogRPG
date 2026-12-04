@@ -28,6 +28,8 @@ func _ready() -> void:
     run_requested.connect(_preview)
     history_requested.connect(_show_saved_replays)
     history_replay_requested.connect(_play_saved_replay)
+    history_delete_requested.connect(_delete_saved_replay)
+    region_delete_requested.connect(func(area:String,pack_id:String): _run_job("delete_pack",{"area":area,"pack_id":pack_id}))
     search_requested.connect(_search)
     review_approved.connect(_confirmed)
     regional_download_requested.connect(func(data:Dictionary): _run_job("download_pack",data))
@@ -82,6 +84,15 @@ func _close_replay() -> void:
 func _show_saved_replays() -> void:
     if busy or is_instance_valid(_replay_scene): return
     show_history(ReplayHistory.scan())
+
+func _delete_saved_replay(job:String) -> void:
+    if busy or not history_view.visible or is_instance_valid(_replay_scene): return
+    if not ReplayHistory.remove(job):
+        set_history_status("无法删除这条回放，请稍后重试。",true)
+        return
+    show_history(ReplayHistory.scan())
+    set_history_status("已删除回放，地图未改动。")
+
 
 func _play_saved_replay(job:String) -> void:
     if busy or not history_view.visible or is_instance_valid(_replay_scene): return
@@ -254,7 +265,7 @@ func _run_job(op:String, extra:Dictionary={}) -> void:
         return
     var payload:Dictionary={"region_cache":ProjectSettings.globalize_path("user://map-packs"),"action":op,"duration":_duration,"output_dir":output_dir,"city":_route_city}
     if op in ["preview","bake","bike_plan"]: payload["input"]=_draft
-    if op not in ["pin_map","local_map","local_places","place_lookup","download_pack"]: payload["pins"]=_pins_for_city()
+    if op not in ["pin_map","local_map","local_places","place_lookup","download_pack","delete_pack"]: payload["pins"]=_pins_for_city()
     payload.merge(extra,true)
     request.store_string(JSON.stringify(payload))
     request.close()
@@ -337,6 +348,9 @@ func _finish_worker(result: Variant) -> void:
         _job_status(str(result.get("message", "生成失败，请检查输入。")), true)
         return
 
+    if _op=="delete_pack":
+        show_deleted_region(str(result.get("deleted_area","")))
+        return
     if _op=="download_pack":
         var downloaded: Dictionary=result.get("entry",{}).duplicate()
         downloaded["elevation_status"]=result.get("elevation_status","")

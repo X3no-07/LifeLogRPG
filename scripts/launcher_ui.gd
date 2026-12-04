@@ -26,6 +26,8 @@ signal cancel_requested
 signal cross_region_requested
 signal history_requested
 signal history_replay_requested(job: String)
+signal history_delete_requested(job: String)
+signal region_delete_requested(area: String, pack_id: String)
 signal search_requested(query: String)
 signal review_approved(places: Array)
 signal regional_download_requested(details: Dictionary)
@@ -82,6 +84,8 @@ var history_button: Button
 var history_list: ItemList
 var history_status: Label
 var history_play: Button
+var history_delete: Button
+var _delete_map_button: Button
 var history_entries: Array = []
 var button: Button
 var cancel: Button
@@ -324,6 +328,11 @@ func _build_form() -> void:
     duration.get_line_edit().alignment=HORIZONTAL_ALIGNMENT_CENTER
     _style_line_edit(duration.get_line_edit())
     actions.add_child(duration)
+    _delete_map_button=_button("删除地图")
+    _delete_map_button.tooltip_text="删除当前选中的本机地图，不会删除回放"
+    _delete_map_button.pressed.connect(_confirm_delete_map)
+    _delete_map_button.hide()
+    actions.add_child(_delete_map_button)
     var spacer:=Control.new()
     spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
     actions.add_child(spacer)
@@ -429,7 +438,7 @@ func _read_region_options(menu:OptionButton,data_dir:String,used:Array,bundled:b
                     if label is String and label.length() in range(4,61) and aliases[label] is String:
                         valid[label]=aliases[label]
                 _bundled_example_aliases[key]=valid
-        _region_options.append(entry)
+        _region_options.append(entry.merged({"downloaded_here":not bundled},true))
         menu.add_item(str(entry.get("title",key)).substr(0,40))
         if _region_options.size()>=100: break
 
@@ -440,7 +449,53 @@ func _city_value(i:int) -> String:
     var j:=i-offset
     return str(_region_options[j]["city"]) if j<_region_options.size() else ""
 
+func _sync_remove_map() -> void:
+    if not is_instance_valid(_delete_map_button): return
+    var idx:=city.selected-_region_offset()
+    _delete_map_button.visible=idx>=0 and idx<_region_options.size() and bool(_region_options[idx].get("downloaded_here",false))
+    _delete_map_button.disabled=busy
+
+
+func _confirm_remove(title:String, details:String, action:Callable) -> void:
+    var popup:=ConfirmationDialog.new()
+    popup.title=title
+    popup.dialog_text=details
+    popup.ok_button_text="删除"
+    popup.cancel_button_text="取消"
+    add_child(popup)
+    popup.confirmed.connect(func():
+        popup.queue_free()
+        if not busy: action.call())
+    popup.canceled.connect(popup.queue_free)
+    popup.popup_centered(Vector2i(490,160))
+
+
+func _confirm_delete_map() -> void:
+    if busy or not _delete_map_button.visible: return
+    var area:=_city_value(city.selected)
+    if area.is_empty(): return
+    var pack_id:=str(_region_options[city.selected-_region_offset()]["id"])
+    _confirm_remove("删除地图","将「%s」的地图移入本机归档？已有回放会保留，但重新生成这里的路线需要再下载。" % area,
+        func(): region_delete_requested.emit(area,pack_id))
+
+
+func show_deleted_region(area:String) -> void:
+    _reset_region_options()
+    if _local_places_city==area:
+        _local_places_city=""
+        _local_places.clear()
+        _visible_local_places.clear()
+        _local_origin={}
+        _local_end={}
+        _local_generated=""
+        _local_pick_state.text=""
+        _local_place_list.clear()
+    _switch_city(city.selected)
+    show_status("已删除「%s」的本机地图，历史回放未改动。" % area)
+
+
 func _switch_city(i:int) -> void:
+    _sync_remove_map()
     var old_example:=previous_example
     _update_local_context(_city_value(i))
     if _no_presets:
@@ -484,6 +539,7 @@ func set_busy(b:bool) -> void:
     busy=b
     diary.editable=not b
     city.disabled=b
+    _sync_remove_map()
     if is_instance_valid(_region_search_button): _region_search_button.disabled=b
     if is_instance_valid(_region_search_query): _region_search_query.editable=not b
     if is_instance_valid(_region_scope_field): _region_scope_field.editable=not b
@@ -1485,7 +1541,9 @@ func _build_history() -> void:
     header.add_child(close)
     history_view.add_child(_label("成功生成的回放会留在本机。打开旧存档，不用重新算路线。",15,MUTED))
     history_list=_list(210)
-    history_list.item_selected.connect(func(_i:int): history_play.disabled=false)
+    history_list.item_selected.connect(func(_i:int):
+        history_play.disabled=false
+        history_delete.disabled=false)
     history_list.item_activated.connect(func(_i:int): _play_history())
     history_view.add_child(history_list)
     var bottom:=HBoxContainer.new()
@@ -1498,6 +1556,10 @@ func _build_history() -> void:
     history_play=_button("播放存档",true)
     history_play.pressed.connect(_play_history)
     bottom.add_child(history_play)
+    history_delete=_button("删除回放")
+    history_delete.disabled=true
+    history_delete.pressed.connect(_confirm_delete_history)
+    bottom.add_child(history_delete)
 
 func show_history(result: Dictionary) -> void:
     history_entries=result.get("entries",[])
@@ -1513,6 +1575,7 @@ func show_history(result: Dictionary) -> void:
     form_stage.hide()
     history_view.show()
     history_play.disabled=history_entries.is_empty()
+    history_delete.disabled=history_entries.is_empty()
     if not history_entries.is_empty():
         history_list.select(0)
         history_list.grab_focus()
@@ -1525,6 +1588,15 @@ func _play_history() -> void:
     var i:=_selected(history_list)
     if i>=0 and i<history_entries.size():
         history_replay_requested.emit(history_entries[i]["id"])
+
+func _confirm_delete_history() -> void:
+    if busy: return
+    var i:=_selected(history_list)
+    if i<0 or i>=history_entries.size(): return
+    var entry:Dictionary=history_entries[i]
+    _confirm_remove("删除回放","将「%s」的这条回放移入本机归档？已下载地图不会被删除。" % entry["route"],
+        func(): history_delete_requested.emit(str(entry["id"])))
+
 
 func _close_history() -> void:
     history_view.hide()

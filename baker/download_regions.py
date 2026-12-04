@@ -5,6 +5,8 @@ import json
 import math
 import os
 import re
+import stat
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -166,11 +168,16 @@ def _catalog(root):
     f=root/"regions.json"
     if not f.is_file():return []
     if f.stat().st_size>65536:raise ValueError("本机地图目录过大。")
-    obj=json.loads(f.read_text(encoding="utf-8-sig"))
+    return _decode_catalog(f.read_bytes())["regions"]
+
+
+def _decode_catalog(raw):
+    if len(raw)>65536:raise ValueError("本机地图目录过大。")
+    obj=json.loads(raw.decode("utf-8-sig"))
     regions=obj.get("regions") if isinstance(obj,dict) else None
     if not isinstance(regions,list) or any(not isinstance(a,dict) for a in regions):
         raise ValueError("本机地图目录无效。")
-    return regions
+    return obj
 
 
 def _terrain_status(map_file, bounds, progress, fetch):
@@ -295,3 +302,100 @@ def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None,over
     terrain=_terrain_status(filename,bounds,progress,terrain_fetch)
     terrain.update(elevation_status(filename))
     return {"entry":entry,"cached":False,"water_areas_repaired":water_count,**terrain,**overture}
+
+
+# No globs or user-controlled paths. These are the only per-download artifacts
+# produced by install() and place_search.save_focus(); presets and bakes never
+# participate in this operation.
+_PACK_SUFFIXES = (
+    ".osm.gz", ".scene-surfaces.json.gz", ".overture-buildings.json.gz",
+    ".overture-ocean.json.gz", ".water-areas.json.gz", ".elevation.json.gz",
+    ".focus.json",
+)
+_PRESET_NAMES = frozenset(("上海", "杭州", "济宁", "西安"))
+
+
+def _archive_link(path):
+    junction = getattr(path, "is_junction", None)
+    return path.is_symlink() or (junction is not None and junction())
+
+
+def _archive_regular(path):
+    try:
+        return stat.S_ISREG(path.lstat().st_mode) and not _archive_link(path)
+    except FileNotFoundError:
+        return False
+
+
+def remove_pack(request):
+    """Unregister precisely one downloaded region and archive its local files."""
+    root = cache_path(request)
+    area = request.get("area")
+    if not isinstance(area, str) or not LABEL.fullmatch(area) or area in _PRESET_NAMES:
+        raise ValueError("请选择一张已下载的地区地图。预置地图不能移除。")
+    registry, region_dir, trash = root/"regions.json", root/"regions", root/".trash"
+    if (root.name != "map-packs" or any(_archive_link(d) for d in (root,registry,region_dir,trash))
+            or not root.is_dir() or not region_dir.is_dir() or not _archive_regular(registry)):
+        raise ValueError("本机地图目录不可用，没有移除任何地图。")
+    if registry.stat().st_size>65536:
+        raise ValueError("本机地图目录过大。")
+    original = registry.read_bytes()
+    doc = _decode_catalog(original)
+    regions = doc["regions"]
+    chosen = [entry for entry in regions if entry.get("city") == area]
+    if len(chosen) != 1:
+        raise ValueError("这张地图已不在下载列表中，请刷新后重选。")
+    entry = chosen[0]
+    ident = entry.get("id")
+    if (not isinstance(ident, str) or not re.fullmatch(r"pack-[a-f0-9]{14}", ident)
+            or request.get("pack_id", ident) != ident
+            or sum(other.get("id") == ident for other in regions) != 1):
+        raise ValueError("该地图的登记已变化或不完整，请刷新后重选。")
+
+    sources = []
+    for suffix in _PACK_SUFFIXES:
+        path = region_dir/(ident+suffix)
+        if not _archive_regular(path):
+            if suffix == ".osm.gz" or path.exists() or _archive_link(path):
+                raise ValueError("该地图缺少有效的本机文件，没有移除任何地图。")
+            continue
+        sources.append(path)
+
+    archive = None
+    moved = []
+    try:
+        trash.mkdir(exist_ok=True)
+        if not trash.is_dir() or _archive_link(trash):
+            raise OSError("Invalid trash path")
+        archive = Path(tempfile.mkdtemp(prefix=ident+"-", dir=trash))
+        # Keep the catalog entry beside the archived map and sidecars for manual recovery.
+        (archive/"entry.json").write_text(json.dumps(entry,ensure_ascii=False),encoding="utf-8")
+        for src in sources:
+            dest = archive/src.name
+            src.rename(dest)
+            moved.append((src,dest))
+        if registry.read_bytes() != original:
+            raise OSError("Catalog changed")
+        remaining = [other for other in regions if other is not entry]
+        _atomic(registry,json.dumps({**doc,"regions":remaining},ensure_ascii=False,
+                                    separators=(",", ":")).encode())
+    except (OSError, ValueError) as exc:
+        incomplete = False
+        for src,dest in reversed(moved):
+            try:
+                if src.exists() or _archive_link(src):
+                    incomplete = True
+                else:
+                    dest.rename(src)
+            except OSError:
+                incomplete = True
+        if archive is not None and not incomplete:
+            try:
+                (archive/"entry.json").unlink(missing_ok=True)
+                archive.rmdir()
+            except OSError:
+                pass
+        if incomplete:
+            raise ValueError("地图未能完整移除；原文件仍保存在本机地图归档中。") from exc
+        raise ValueError("地图移除失败，原文件未删除，请稍后重试。") from exc
+    return {"deleted_area": area}

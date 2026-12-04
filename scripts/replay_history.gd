@@ -153,6 +153,23 @@ static func inspect_in(base:String,job:String,full:bool=false) -> Dictionary:
     return {"id":job,"path":ProjectSettings.globalize_path(path).replace("\\","/"),
         "date":localized,"city":data["city"],"route":_safe_label(from)+" → "+_safe_label(to),"duration":data["duration"]}
 
+## Reversible local removal. Metadata never supplies a path to rename.
+static func remove(job:String) -> bool:
+    const ARCHIVE := "user://replay-trash"
+    if not _job_valid(job) or inspect(job).is_empty() or not _is_local(ROOT,job):
+        return false
+    if not _is_local("user://","replay-trash"):
+        return false
+    if not DirAccess.dir_exists_absolute(ARCHIVE) and DirAccess.make_dir_absolute(ARCHIVE)!=OK:
+        return false
+    var name:=job
+    if not _is_local(ARCHIVE,name) or FileAccess.file_exists(ARCHIVE.path_join(name)) or DirAccess.dir_exists_absolute(ARCHIVE.path_join(name)):
+        name="%s-%d-%d" % [job,OS.get_process_id(),Time.get_ticks_usec()]
+    var dest:=ARCHIVE.path_join(name)
+    if not _is_local(ARCHIVE,name) or FileAccess.file_exists(dest) or DirAccess.dir_exists_absolute(dest):
+        return false
+    return DirAccess.rename_absolute(ROOT.path_join(job),dest)==OK
+
 static func _newest_first(a:String,b:String) -> bool:
     var at:=int(a.get_slice("-",0))
     var bt:=int(b.get_slice("-",0))
