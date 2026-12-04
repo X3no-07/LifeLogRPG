@@ -134,7 +134,7 @@ def _clip_band(base,front,pts,scale,radius):
 
 def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,showcase_baseline=False):
     from .modes.zero_key_text import _read_osm
-    from .regional_showcase import load_surface, prepared_frame
+    from .regional_showcase import has_satellite_layer, load_surface, prepared_frame
     from .regional_surfaces import mapped_surfaces
     if use_prepared and not buffer_m and not return_meta:
         cached = prepared_frame(route, entry)
@@ -171,7 +171,14 @@ def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,
         # The curated example includes its own mapped parcels and avoids drawing them twice.
         features.update(surfaces=extra_surface or mapped_surfaces(xml),profile="jining-showcase")
     else:
-        features.update(surfaces=[*extra_surface,*mapped_surfaces(xml)],profile="regional-art")
+        mapped=mapped_surfaces(xml)
+        try:
+            from .vegetation import reconcile
+            features["green"],mapped,extra_surface=reconcile(features["green"],mapped,extra_surface,bounds,
+                satellite_available=has_satellite_layer(entry))
+        except (ImportError,ValueError,TypeError):
+            pass
+        features.update(surfaces=[*extra_surface,*mapped],profile="regional-art")
     from .elevation import load as load_elevation, sample as elevation_at
     terrain=None if showcase_baseline else load_elevation(Path(entry["map_path"]),bounds)
     if terrain:

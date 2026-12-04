@@ -80,7 +80,7 @@ const oceanArrays=oceanArraySink.arrays("sea");
 const knownBox=[[west,south],[east,south],[east,north],[west,north],[west,south]];
 addPoly(sink,[knownBox]);groundKinds.push(G.land);
 for(const f of job.green) {
-  if(addPoly(sink,[f.nodes])) groundKinds.push(G[f.kind]??G.park);
+  if(addPoly(sink,[f.nodes,...(f.holes??[])])) groundKinds.push(G[f.kind]??G.park);
 }
 for(const f of job.surfaces??[]) {
   if(G[f.kind]!==undefined && addPoly(sink,[f.nodes,...(f.holes??[])]))
