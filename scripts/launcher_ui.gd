@@ -1953,10 +1953,14 @@ func _build_region_downloader() -> void:
     _regions_popup.dialog_hide_on_ok=false
     _regions_popup.confirmed.connect(_submit_region_download)
     add_child(_regions_popup)
+    var shell:=VBoxContainer.new()
+    shell.custom_minimum_size=Vector2(618,470)
+    shell.add_theme_constant_override("separation",10)
+    _regions_popup.add_child(shell)
     var scroll:=ScrollContainer.new()
-    scroll.custom_minimum_size=Vector2(618,470)
+    scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
     scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
-    _regions_popup.add_child(scroll)
+    shell.add_child(scroll)
     var v:=VBoxContainer.new()
     v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
     v.add_theme_constant_override("separation",8)
@@ -1966,9 +1970,6 @@ func _build_region_downloader() -> void:
     var intro:=_label("先搜索并确认地区，再下载地图。",16,WHITE)
     intro.size_flags_horizontal=Control.SIZE_EXPAND_FILL
     heading.add_child(intro)
-    _region_download_button=_button("下载并保存",true)
-    _region_download_button.pressed.connect(_submit_region_download)
-    heading.add_child(_region_download_button)
     var back:=_button("返回")
     back.pressed.connect(func():
         if busy: cancel_requested.emit()
@@ -2036,6 +2037,13 @@ func _build_region_downloader() -> void:
     _regions_status=_label("",14,MUTED)
     _regions_status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(_regions_status)
+    var footer:=HBoxContainer.new()
+    footer.alignment=BoxContainer.ALIGNMENT_END
+    shell.add_child(footer)
+    _region_download_button=_button("下载并保存",true)
+    _region_download_button.pressed.connect(_submit_region_download)
+    footer.add_child(_region_download_button)
+    _set_region_download_disabled(true)
     _regions_popup.canceled.connect(func():
         if busy: cancel_requested.emit())
 
