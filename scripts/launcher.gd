@@ -31,7 +31,8 @@ func _ready() -> void:
     search_requested.connect(_search)
     review_approved.connect(_confirmed)
     regional_download_requested.connect(func(data:Dictionary): _run_job("download_pack",data))
-    region_search_requested.connect(func(query:String): _run_job("place_lookup",{"query":query}))
+    region_search_requested.connect(func(query:String,scope:String,center:Array):
+        _run_job("place_lookup",{"query":query,"search_region":scope,"search_center":center}))
     local_places_requested.connect(func(label:String): _run_job("local_places",{"city":label}))
     pin_map_requested.connect(_make_pin_map)
     local_map_requested.connect(_make_local_map)
@@ -342,10 +343,10 @@ func _finish_worker(result: Variant) -> void:
         install_region_result(downloaded,bool(result.get("cached",false)),str(result.get("landcover","osm")))
         return
     if _op=="place_lookup":
-        show_region_candidates(result.get("candidates",[]),bool(result.get("cached",false)))
+        show_region_candidates(result.get("candidates",[]),bool(result.get("cached",false)),str(result.get("search_region","")))
         return
     if _op=="local_places":
-        show_local_places(result.get("city",""),result.get("places",[]),bool(result.get("bounded",false)))
+        show_local_places(result.get("city",""),result.get("places",[]),bool(result.get("bounded",false)),str(result.get("search_region","")))
         return
     if _op=="preview":
         show_status("")

@@ -149,3 +149,142 @@ def test_bounded_overpass_query_captures_named_natural_geometry_only():
         assert any(line.startswith(f'nwr["{tag}"') and value in line and named in line and bbox in line
                    for line in query.splitlines())
     assert ".geometry >>" in query
+
+
+def _hit(name, city, ident, lon=120.37, lat=36.067):
+    return {"geometry":{"type":"Point","coordinates":[lon,lat]},
+            "properties":{"name":name,"city":city,"osm_type":"W","osm_id":ident,
+                          "osm_key":"shop","osm_value":"mall","countrycode":"CN"}}
+
+
+def test_inline_region_qualifier_excludes_other_cities(tmp_path, monkeypatch):
+    from baker import place_search as p
+    def reply(url,params):
+        assert params["q"]=="青岛 万象城"
+        return {"features":[_hit("万象城","武汉市",1),_hit("万象城","青岛市",2)]}
+    monkeypatch.setattr(p,"_query_json",reply)
+    r=p.find_places("青岛　万象城",tmp_path)
+    assert r["search_region"]=="青岛"
+    assert [(c["osm_id"],c["search_region"],c["type_label"]) for c in r["candidates"]]==[
+        ("2","青岛市","购物中心")]
+
+
+def test_scope_field_applies_to_short_keyword_and_cache_isolated(tmp_path, monkeypatch):
+    from baker import place_search as p
+    calls=[]
+    def reply(url,params):
+        calls.append(params["q"])
+        city=params["q"].split()[0]
+        return {"features":[_hit("万象城",city,7)]}
+    monkeypatch.setattr(p,"_query_json",reply)
+    for city in ("青岛市","武汉市"):
+        r=p.find_places("万象",tmp_path,city)
+        assert r["candidates"][0]["search_region"]==city
+        assert p.find_places("万象",tmp_path,city)["cached"]
+    assert calls==["青岛市 万象","武汉市 万象"]
+
+
+def test_active_legacy_map_bias_prefers_nearer_name_without_region(tmp_path,monkeypatch):
+    from baker import place_search as p
+    def reply(url,params):
+        assert params["q"]=="万象" and params["lon"]==120.372 and params["lat"]==36.067
+        return {"features":[_hit("万象城","武汉市",1,114.29,30.55),_hit("万象城","青岛市",2)]}
+    monkeypatch.setattr(p,"_query_json",reply)
+    r=p.find_places("万象",tmp_path,center=[120.3723,36.0671])
+    assert [c["osm_id"] for c in r["candidates"]]==["2","1"]
+
+
+def test_region_falls_back_when_first_provider_only_returns_wrong_city(tmp_path,monkeypatch):
+    from baker import place_search as p
+    calls=[]
+    def reply(url,params):
+        calls.append(url)
+        if url==p.PHOTON:
+            return {"features":[_hit("鼓楼","南京市",1)]}
+        return [{"lat":"34.26","lon":"108.94","name":"鼓楼","osm_type":"way","osm_id":8,
+                 "address":{"city":"西安市","country_code":"cn"}}]
+    monkeypatch.setattr(p,"_query_json",reply)
+    assert [d["osm_id"] for d in p.find_places("西安 鼓楼",tmp_path)["candidates"]]==["8"]
+    assert calls==[p.PHOTON,p.NOMINATIM]
+
+
+def test_region_keyword_parser_handles_spaced_prefixed_and_nationwide():
+    from baker.place_search import search_terms
+    assert search_terms("青岛万象城","青岛市")==("青岛市","万象城")
+    assert search_terms("青岛 万象城","上海市")==("青岛","万象城")
+    assert search_terms("万象","全国")==("","万象")
+    assert search_terms("The Mix City","青岛市")==("青岛市","The Mix City")
+
+
+def test_map_region_uses_verified_focus_or_address_hierarchy(tmp_path):
+    from baker.place_search import region_for_map
+    xml='<osm><node id="7" lon="120.04" lat="35.735"><tag k="addr:city" v="青岛市"/></node></osm>'
+    map_id="pack-0123456789abcd"
+    source=tmp_path/"regions"/(map_id+".osm.gz")
+    source.parent.mkdir()
+    source.write_bytes(gzip.compress(xml.encode()))
+    with open_index(source) as index:
+        assert region_for_map(index,source)=="青岛市"
+        save_focus(tmp_path,{"id":map_id},{"search_region":"青岛市市南区"})
+        assert region_for_map(index,source)=="青岛市市南区"
+        save_focus(tmp_path,{"id":map_id},{"osm_type":"way","osm_id":"151"})
+        assert region_for_map(index,source)=="青岛市市南区"
+
+
+def test_whole_local_index_can_find_non_featured_place(tmp_path):
+    xml='<osm><bounds minlon="120" minlat="35" maxlon="121" maxlat="36"/>'+''.join(
+        f'<node id="{i}" lon="120.5" lat="35.5"><tag k="name" v="山峰{i}"/><tag k="natural" v="peak"/></node>'
+        for i in range(1,330))+'<node id="500" lon="120.5" lat="35.5"><tag k="name" v="万象城"/><tag k="shop" v="mall"/></node></osm>'
+    source=tmp_path/"area.osm"
+    source.write_text(xml,encoding="utf-8")
+    with open_index(source) as index:
+        assert all(row["name"]!="万象城" for row in local_places(index,source)["places"])
+        assert any(row["name"]=="万象城" for row in local_places(index,source,whole_index=True)["places"])
+
+
+def test_short_keyword_retries_with_geographic_bias_when_provider_rejects(tmp_path, monkeypatch):
+    from baker import place_search as p
+    queries=[]
+    def reply(url,params):
+        queries.append(params["q"])
+        matches = [_hit("万象","重庆市",1,106.23,29.22),_hit("万象城","青岛市",2)] if "lon" in params else []
+        return {"features":matches}
+    monkeypatch.setattr(p,"_query_json",reply)
+    r=p.find_places("万象",tmp_path,"青岛市",[120.374,36.067])
+    assert queries==["青岛市 万象","万象"]
+    assert [c["osm_id"] for c in r["candidates"]]==["2"]
+
+
+def test_inferred_non_region_prefix_keeps_literal_campus_text(tmp_path, monkeypatch):
+    from baker import place_search as p
+    calls=[]
+    def reply(url,params):
+        calls.append((url,params["q"],"lon" in params))
+        if url==p.NOMINATIM:
+            return [{"lat":35.77,"lon":120.02,"name":"中国海洋大学西海岸校区","osm_type":"relation","osm_id":22,
+                     "address":{"city":"青岛市","country_code":"cn"}}]
+        return {"features":[_hit("中国海洋大学西海岸校区","青岛市",22)]}
+    monkeypatch.setattr(p,"_query_json",reply)
+    r=p.find_places("中国海洋大学 西海岸校区",tmp_path)
+    assert r["candidates"][0]["osm_id"]=="22" and r["search_region"]==""
+    cached=p.find_places("中国海洋大学 西海岸校区",tmp_path)
+    assert cached["cached"] and cached["search_region"]==""
+
+
+def test_explicit_region_and_short_keyword_work_on_blank_install(tmp_path, monkeypatch):
+    from baker import place_search as p
+    calls=[]
+    def reply(url,params):
+        q=params["q"]
+        calls.append(q)
+        if q=="青岛":
+            found=_hit("青岛市","青岛市",50)
+            found["properties"].update(osm_key="place",osm_value="city")
+            return {"features":[found]}
+        if q=="万象":
+            assert params["lon"]==120.37
+            return {"features":[_hit("万象城","青岛市",2),_hit("万象城","武汉市",1)]}
+        return {"features":[]}
+    monkeypatch.setattr(p,"_query_json",reply)
+    assert [c["osm_id"] for c in p.find_places("万象",tmp_path,"青岛")["candidates"]]==["2"]
+    assert calls==["青岛 万象","青岛","万象"]

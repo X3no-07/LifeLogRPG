@@ -29,7 +29,7 @@ signal history_replay_requested(job: String)
 signal search_requested(query: String)
 signal review_approved(places: Array)
 signal regional_download_requested(details: Dictionary)
-signal region_search_requested(query: String)
+signal region_search_requested(query: String, region: String, center: Array)
 signal local_places_requested(label: String)
 signal pin_map_requested(focus: Dictionary)
 signal local_map_requested(area: String, focus: Dictionary)
@@ -486,6 +486,7 @@ func set_busy(b:bool) -> void:
     city.disabled=b
     if is_instance_valid(_region_search_button): _region_search_button.disabled=b
     if is_instance_valid(_region_search_query): _region_search_query.editable=not b
+    if is_instance_valid(_region_scope_field): _region_scope_field.editable=not b
     if is_instance_valid(_region_use_button): _region_use_button.disabled=b or _region_candidate_list.get_selected_items().is_empty()
     for pick in _place_pick_buttons:
         pick.disabled=b or _local_place_list.get_selected_items().is_empty()
@@ -1534,6 +1535,7 @@ func _close_history() -> void:
 var _local_places: Array = []
 var _visible_local_places: Array = []
 var _local_places_city := ""
+var _local_search_region := ""
 var _local_places_panel: VBoxContainer
 var _local_places_details: VBoxContainer
 var _local_toggle: Button
@@ -1614,6 +1616,7 @@ func _update_local_context(label:String) -> void:
     _local_places_panel.show()
     if label==_local_places_city and not _local_places.is_empty(): return
     _local_places_city=label
+    _local_search_region=""
     _local_places.clear()
     _local_origin={}
     _local_end={}
@@ -1628,9 +1631,10 @@ func _request_local_context(label:String) -> void:
     if not busy and _city_value(city.selected)==label and not label.is_empty():
         local_places_requested.emit(label)
 
-func show_local_places(label:String,result:Array,bounded:bool) -> void:
+func show_local_places(label:String,result:Array,bounded:bool,region:String="") -> void:
     if label!=_city_value(city.selected) or label!=_local_places_city: return
     _local_places=result
+    _local_search_region=region
     if not result.is_empty(): _local_toggle.button_pressed=true
     _local_places_state.text="边界内 / 附近 · %d 项" % result.size() if bounded else "地图范围内 · %d 项" % result.size()
     if result.is_empty(): _local_places_state.text="本机地图没有可推荐的命名地点。"
@@ -1644,20 +1648,48 @@ func _route_fragment() -> String:
     for prefix in ["步行到","走到","骑车到","到","经过","从","去","，","。","\n"]:
         if tail.contains(prefix): tail=tail.get_slice(prefix,tail.count(prefix))
     tail=tail.strip_edges()
-    return tail if tail.length() in range(1,19) and not tail.contains(" ") else ""
+    return tail if tail.length() in range(1,31) else ""
+
+func _search_compact(value:String) -> String:
+    var clean:=value.to_lower().strip_edges()
+    for sep in [" ","　","，",",","·","-"]:
+        clean=clean.replace(sep,"")
+    return clean
+
+func _local_search_keyword(value:String) -> String:
+    var query:=_search_compact(value)
+    var region:=_search_compact(_local_search_region)
+    for prefix in [region,region.trim_suffix("市")]:
+        if prefix.length()>=2 and query.begins_with(prefix) and query.length()>prefix.length():
+            return query.substr(prefix.length())
+    return query
 
 func _refresh_local_places() -> void:
     if not is_instance_valid(_local_place_list): return
     _local_place_list.clear()
     _visible_local_places.clear()
     var typed:=_local_filter.text.strip_edges().to_lower()
-    var q:=typed if not typed.is_empty() else _route_fragment().to_lower()
+    var q:=_local_search_keyword(typed if not typed.is_empty() else _route_fragment())
     var category_names: Dictionary={"restaurant":"餐饮","library":"图书馆","square":"广场","university":"校园","school":"学校","college":"学校","residential":"居住区","bus_stop":"公交站","transport_station":"车站","park":"公园","shopping":"购物","shop":"商店"}
     var inside:=0
     var nearby:=0
-    for row in _local_places:
+    var rows:=_local_places
+    if not q.is_empty():
+        var literal:=_search_compact(typed if not typed.is_empty() else _route_fragment())
+        rows=_local_places.filter(func(row):
+            var title:=_search_compact(str(row.get("name","")))
+            return title.contains(literal) or title.contains(q))
+        # Keep the exact spelling (e.g. 青岛大学) ahead of the results found
+        # after removing a redundant administrative prefix.
+        rows.sort_custom(func(a,b):
+            var x:=_search_compact(str(a.get("name","")))
+            var y:=_search_compact(str(b.get("name","")))
+            var rx:=0 if x==literal else 1 if x==q else 2 if x.begins_with(q) else 3
+            var ry:=0 if y==literal else 1 if y==q else 2 if y.begins_with(q) else 3
+            return rx<ry or (rx==ry and int(a.get("distance",0))<int(b.get("distance",0))))
+    for row in rows:
         var title:=str(row.get("name",""))
-        if title.is_empty() or (not q.is_empty() and not title.to_lower().contains(q)): continue
+        if title.is_empty(): continue
         var outside:bool=row.get("scope")=="附近"
         if q.is_empty() and (nearby>=6 if outside else inside>=8): continue
         if outside: nearby+=1
@@ -1745,6 +1777,7 @@ func preselected_local_route() -> Array:
 
 
 var _region_search_query: LineEdit
+var _region_scope_field: LineEdit
 var _region_search_button: Button
 var _region_candidate_list: ItemList
 var _region_use_button: Button
@@ -1764,26 +1797,23 @@ func _build_place_search(parent: VBoxContainer) -> void:
     var search:=HBoxContainer.new()
     search.add_theme_constant_override("separation",8)
     parent.add_child(search)
+    search.add_child(_label("地区",14,MUTED))
+    _region_scope_field=LineEdit.new()
+    _style_line_edit(_region_scope_field)
+    _region_scope_field.max_length=32
+    _region_scope_field.custom_minimum_size.x=120
+    _region_scope_field.placeholder_text="城市或区"
+    _region_scope_field.tooltip_text="默认优先当前地图附近；输入城市或区名缩小范围，填「全国」取消。也可以在关键词前写城市，例如「青岛 万象城」。"
+    _region_scope_field.text_submitted.connect(func(_q:String): _submit_region_search())
+    _region_scope_field.text_changed.connect(func(_q:String): _reset_region_query())
+    search.add_child(_region_scope_field)
     _region_search_query=LineEdit.new()
     _style_line_edit(_region_search_query)
     _region_search_query.max_length=80
-    _region_search_query.placeholder_text="搜地点、校区或街区"
+    _region_search_query.placeholder_text="关键词，例如 万象 或 青岛 万象城"
     _region_search_query.size_flags_horizontal=Control.SIZE_EXPAND_FILL
     _region_search_query.text_submitted.connect(func(_q:String): _submit_region_search())
-    _region_search_query.text_changed.connect(func(_q:String):
-        if not _region_focus.is_empty():
-            _regions_name.clear()
-            _regions_lon.clear()
-            _regions_lat.clear()
-        _region_focus={}
-        _region_candidates.clear()
-        _region_candidate_list.clear()
-        _region_candidate_list.hide()
-        _region_use_button.hide()
-        _region_preview_link.hide()
-        _region_selection.text=""
-        _sync_region_range()
-        _set_region_download_disabled(not _region_manual.visible))
+    _region_search_query.text_changed.connect(func(_q:String): _reset_region_query())
     search.add_child(_region_search_query)
     _region_search_button=_button("搜索",true)
     _region_search_button.pressed.connect(_submit_region_search)
@@ -1819,6 +1849,28 @@ func _build_place_search(parent: VBoxContainer) -> void:
     _region_selection.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     parent.add_child(_region_selection)
 
+func _reset_region_query() -> void:
+    if not _region_focus.is_empty():
+        _regions_name.clear()
+        _regions_lon.clear()
+        _regions_lat.clear()
+    _region_focus={}
+    _region_candidates.clear()
+    _region_candidate_list.clear()
+    _region_candidate_list.hide()
+    _region_use_button.hide()
+    _region_preview_link.hide()
+    _region_selection.text=""
+    _sync_region_range()
+    _set_region_download_disabled(not _region_manual.visible)
+
+func _selected_map_center() -> Array:
+    var idx:=city.selected-_region_offset()
+    if idx<0 or idx>=_region_options.size(): return []
+    var bounds:Variant=_region_options[idx].get("bbox")
+    if not bounds is Array or bounds.size()!=4: return []
+    return [(float(bounds[0])+float(bounds[2]))/2.0,(float(bounds[1])+float(bounds[3]))/2.0]
+
 func _submit_region_search() -> void:
     if busy: return
     var query:=_region_search_query.text.strip_edges()
@@ -1837,9 +1889,11 @@ func _submit_region_search() -> void:
     _regions_lat.clear()
     _sync_region_range()
     _set_region_download_disabled(true)
-    region_search_requested.emit(query)
+    var scope:=_region_scope_field.text.strip_edges()
+    if scope.is_empty(): scope=_local_search_region
+    region_search_requested.emit(query,scope,_selected_map_center())
 
-func show_region_candidates(result:Array,cached:bool) -> void:
+func show_region_candidates(result:Array,cached:bool,scope:String="") -> void:
     _region_candidates=result
     _region_candidate_list.clear()
     for row in result:
@@ -1855,13 +1909,14 @@ func show_region_candidates(result:Array,cached:bool) -> void:
         region_job_message("没找到。可以加上城市或区名再查，也可手填坐标。",true)
         return
     var prefix:="已用本机搜索缓存。" if cached else ""
+    if not scope.is_empty(): prefix+="地区：%s。 " % scope
     region_job_message(prefix+"请先选中正确的地区，再下载地图。")
 
 func _use_region_candidate(i:int) -> void:
     if busy or i<0 or i>=_region_candidates.size(): return
     var row:Dictionary=_region_candidates[i]
     _region_candidate_list.select(i)
-    _region_focus={"osm_type":row.get("osm_type",""),"osm_id":row.get("osm_id","")}
+    _region_focus={"osm_type":row.get("osm_type",""),"osm_id":row.get("osm_id",""),"search_region":row.get("search_region","")}
     _regions_name.text=str(row["area_name"])
     _regions_lon.text=str(row["lon"])
     _regions_lat.text=str(row["lat"])
@@ -2070,6 +2125,8 @@ func _open_range_preview() -> void:
 func _open_region_downloader() -> void:
     if busy:return
     _regions_status.text=""
+    if _region_scope_field.text.is_empty():
+        _region_scope_field.placeholder_text=_local_search_region if not _local_search_region.is_empty() else "城市或区"
     _set_region_download_disabled(_region_focus.is_empty() and not _region_manual.visible)
     _regions_popup.popup_centered(Vector2i(650,515))
     _region_search_query.grab_focus()

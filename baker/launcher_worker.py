@@ -237,14 +237,16 @@ def main(argv: Optional[list] = None) -> int:
                     from .download_regions import cache_path
                     from .place_search import find_places
                     progress("place_lookup")
-                    result={"ok":True,**find_places(request.get("query"),cache_path(request))}
+                    result={"ok":True,**find_places(request.get("query"),cache_path(request),
+                        request.get("search_region",""),request.get("search_center"))}
                 elif request.get("action")=="local_places":
-                    from .place_search import local_places
+                    from .place_search import local_places, region_for_map
                     from .route_review import open_index
                     progress("local_places")
                     source=_map_file(request)
                     with open_index(source) as index:
-                        result={"ok":True,**local_places(index,source)}
+                        result={"ok":True,**local_places(index,source,whole_index=True),
+                                "search_region":region_for_map(index,source)}
                     result["city"]=request["city"]
                 elif request.get("action")=="bike_plan":
                     progress("map")

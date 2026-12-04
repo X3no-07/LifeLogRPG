@@ -8,6 +8,7 @@ import unicodedata
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 
 from .download_regions import _atomic, bbox_at
@@ -18,7 +19,7 @@ NOMINATIM = "https://nominatim.openstreetmap.org/search"
 USER_AGENT = "LifeLogRPG/places-1.0 (+https://github.com/X3no-07/LifeLogRPG)"
 MAX_REPLY = 1_000_000
 MAX_CACHED_AGE = 86400
-CACHE_ROOT = "place-lookups"
+CACHE_ROOT = "place-lookups-v2"
 KINDS = {"N": "node", "W": "way", "R": "relation", "node": "node", "way": "way", "relation": "relation"}
 PREFERRED = {"library", "square", "university", "school", "college", "restaurant", "park", "garden",
              "transport_station", "attraction", "landmark", "sports_centre", "shopping"}
@@ -31,6 +32,29 @@ def _clean(value, limit=120):
 
 def _normalized(value):
     return "".join(ch for ch in unicodedata.normalize("NFKC", value).casefold() if ch.isalnum())
+
+
+def search_terms(raw, region=""):
+    """Return administrative scope and keyword, not one exact-name string."""
+    query = _clean(unicodedata.normalize("NFKC", raw), 81) if isinstance(raw, str) else ""
+    scope = _clean(region, 32)
+    if scope == "全国":
+        scope = ""
+    first, sep, rest = query.partition(" ")
+    if sep and re.fullmatch(r"[\u3400-\u9fff]{2,12}", first):
+        # A separated Chinese region qualifier is explicit, even when the
+        # dialog had a different automatically selected region.
+        scope, query = first, rest
+    elif scope:
+        for term in (scope, scope.removesuffix("市")):
+            if term and query.startswith(term) and len(query)-len(term)>=2:
+                query=query[len(term):].lstrip(" ,，·")
+                break
+    return scope, query
+
+
+def _scope_key(value):
+    return _normalized(re.sub(r"[市区县]$", "", value.strip()))
 
 
 def _numbers(values, count):
@@ -65,7 +89,7 @@ def _type_label(props):
     if key in {"railway","public_transport"}:
         return "车站"
     return {"university":"大学","college":"学院","school":"学校","park":"公园","garden":"园林",
-            "island":"岛屿","square":"广场","attraction":"景点","museum":"博物馆","library":"图书馆",
+            "mall":"购物中心","island":"岛屿","square":"广场","attraction":"景点","museum":"博物馆","library":"图书馆",
             "restaurant":"餐厅","hospital":"医院","station":"车站","tram_stop":"车站",
             "bus_stop":"公交站","monument":"地标","memorial":"纪念地"}.get(value,"")
 
@@ -105,8 +129,10 @@ def _candidate(props, coords, bounds, provider):
     if len(area_name) < 2 or area_name in {"上海", "杭州", "济宁", "西安"}:
         area_name = (area_name + "周边片区").strip()[:22]
     address = _clean(props.get("display_name"), 100)
-    district = " · ".join(dict.fromkeys(v for k in ("city","county","district","locality","state")
-                                         if (v := _clean(props.get(k), 32))))
+    region_parts = list(dict.fromkeys(v for k in ("city","county","district","city_district","locality","municipality","state","town","village","suburb")
+                                       if (v := _clean(props.get(k), 32))))
+    district = " · ".join(region_parts)
+    city = _clean(props.get("city") or props.get("municipality") or props.get("county"),32)
     osm_type = KINDS.get(props.get("osm_type"), "")
     osm_id = str(props.get("osm_id", ""))
     if not re.fullmatch(r"[0-9]{1,18}", osm_id):
@@ -114,7 +140,11 @@ def _candidate(props, coords, bounds, provider):
     return {"name": name, "area_name": area_name, "district": district or address,
             "lon": center[0], "lat": center[1], "pin_lon": lon, "pin_lat": lat,
             "radius": radius, "extent": bounds, "limited": limited,
-            "osm_type": osm_type, "osm_id": osm_id, "provider": provider, "type_label": _type_label(props)}
+            "osm_type": osm_type, "osm_id": osm_id, "provider": provider, "type_label": _type_label(props),
+            "region_parts":region_parts,"search_region":city,
+            "admin": (props.get("osm_key") or props.get("category") or props.get("class")) in ("place","boundary")
+                and (props.get("osm_value") or props.get("type")) in ("city","town","county","suburb","borough",
+                    "city_district","municipality","village","state","province","administrative")}
 
 
 def _query_json(url, params):
@@ -128,8 +158,11 @@ def _query_json(url, params):
     return json.loads(raw)
 
 
-def _photon(query):
-    obj = _query_json(PHOTON, {"q": query, "limit": 40})
+def _photon(query, center=None):
+    params = {"q": query, "limit": 40}
+    if center:
+        params.update(lon=center[0],lat=center[1],zoom=10,location_bias_scale=.2)
+    obj = _query_json(PHOTON, params)
     if not isinstance(obj, dict) or not isinstance(obj.get("features"), list):
         raise ValueError("地图搜索返回格式异常。")
     out = []
@@ -172,7 +205,20 @@ def _nominatim(query, cache):
     return out
 
 
-def _rank(query, candidates):
+def _in_region(candidate, scope):
+    wanted=_scope_key(scope)
+    nested=candidate.get("region_parts",())
+    if not nested:
+        # Providers sometimes omit separate hierarchy fields while supplying
+        # a tokenized address (never infer a region from the POI's name).
+        nested=re.split(r"[,，·]",candidate.get("district",""))
+    if wanted in {_scope_key(k) for k in nested}:
+        return True
+    pairs=[_scope_key(k) for k in nested]
+    return any(a+b==wanted for a in pairs for b in pairs if a!=b)
+
+
+def _rank(query, candidates, center=None):
     needle = _normalized(query)
     def priority(candidate):
         name = _normalized(candidate["name"])
@@ -181,7 +227,12 @@ def _rank(query, candidates):
         # Keep qualified instances of the requested site (for example multiple
         # campus results) ahead of unrelated landmarks returned by fuzzy search.
         campus = related and "校区" in name and candidate["osm_type"] != "node"
-        return not exact, not campus, not related, not name.startswith(needle), len(name)
+        distance = meters(center,(candidate["lon"],candidate["lat"])) if center else 0
+        kind = candidate.get("type_label")
+        # On a selected map, an unrelated exact name far away must not outrank
+        # a nearby prefix match. A mall/tourist destination outranks a namesake
+        # bus stop in the same city.
+        return distance>35_000, not exact, not campus, not related, not name.startswith(needle), kind=="公交站", kind!="购物中心", distance, len(name)
     seen, ranked = set(), []
     for c in sorted(candidates, key=priority):
         key = (c["osm_type"], c["osm_id"]) if c["osm_id"] else (c["name"], c["lon"], c["lat"])
@@ -191,42 +242,89 @@ def _rank(query, candidates):
     return ranked[:12]
 
 
-def find_places(raw, root):
-    query = _clean(raw, 81)
-    if not 2 <= len(query) <= 80 or not _normalized(query):
+def find_places(raw, root, region="", center=None):
+    scope,keyword = search_terms(raw,region)
+    if not 2<=len(keyword)<=80 or not _normalized(keyword):
         raise ValueError("请输入 2–80 字的地点、地址或校区名。")
+    center=_numbers(center,2)
+    if center and not _in_service(*center):
+        center=None
+    raw_text = _clean(unicodedata.normalize("NFKC", raw),81)
+    first,sep,_=raw_text.partition(" ")
+    inferred=bool(sep and first==scope and scope!=region)
+    if region=="全国":
+        center=None
+    elif center:
+        center=tuple(round(v,3) for v in center)
+    query = scope+" "+keyword if scope else keyword
     cache = Path(root) / CACHE_ROOT
     cache.mkdir(parents=True, exist_ok=True)
-    file = cache / (hashlib.sha256(query.encode("utf-8")).hexdigest() + ".json")
+    key = json.dumps([scope,keyword,center],ensure_ascii=False)
+    file = cache / (hashlib.sha256(key.encode("utf-8")).hexdigest() + ".json")
+    def scoped(rows, selected):
+        return [r for r in rows if not selected or _in_region(r,selected)]
     try:
         if file.stat().st_size < 60_000 and time.time() - file.stat().st_mtime < MAX_CACHED_AGE:
             obj = json.loads(file.read_text(encoding="utf-8"))
-            if isinstance(obj, list):
-                return {"candidates": obj, "cached": True}
+            if isinstance(obj,dict) and isinstance(obj.get("candidates"),list):
+                return {**obj,"cached":True}
     except (OSError, ValueError):
         pass
     photon_failed = fallback_failed = False
     try:
-        out = _photon(query)
+        out=scoped(_photon(query, None if scope else center),scope)
+        if not out and scope and (center or region not in ("","全国")):
+            # Geocoders can reject a short fragment concatenated with a city.
+            # Use the map center, or look up the user's explicit region, then
+            # keep the biased prefix matches strictly inside that region.
+            bias=center
+            if bias is None:
+                admins=_photon(scope)
+                admin=next((p for p in admins if p.get("admin") and
+                            _scope_key(p["name"])==_scope_key(scope)),None)
+                if admin:
+                    bias=(admin["pin_lon"],admin["pin_lat"])
+            if bias:
+                out=scoped(_photon(keyword,bias),scope)
     except (OSError, ValueError):
         photon_failed, out = True, []
     if not out:
         try:
-            out = _nominatim(query, cache)
+            fallback = _nominatim(query,cache)
+            out=scoped(fallback,scope)
         except (OSError, ValueError):
-            fallback_failed = True
+            fallback_failed=True
+    if not out and inferred:
+        # Natural multiword addresses/campus names need not begin with a
+        # city. Undo only the inferred scope, never a dedicated field.
+        base_scope = "" if region=="全国" else _clean(region,32)
+        try:
+            out=scoped(_photon(raw_text,center),base_scope)
+        except (OSError, ValueError):
+            photon_failed=True
+        if not out and not fallback_failed:
+            # The Nominatim call above already requested this exact string.
+            out=scoped(fallback,base_scope)
+        if out:
+            scope,keyword=base_scope,raw_text
     if not out and (photon_failed or fallback_failed):
         raise ValueError("在线地点搜索没有返回结果。请检查网络、换更完整的地名，或使用手动坐标。")
-    out = _rank(query, out)
+    out=_rank(keyword,out,center)
+    if scope:
+        for result in out:
+            admin=result.get("search_region") or scope
+            pure=admin.removesuffix("市")
+            if pure and not result["area_name"].startswith(pure):
+                result["area_name"]=(pure+result["area_name"])[:22]
     if out:
-        _atomic(file, json.dumps(out, ensure_ascii=False).encode("utf-8"))
+        _atomic(file,json.dumps({"candidates":out,"search_region":scope},ensure_ascii=False).encode("utf-8"))
         try:
-            old = sorted(cache.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            old=sorted(cache.glob("*.json"),key=lambda p:p.stat().st_mtime,reverse=True)
             for expired in old[200:]:
                 expired.unlink(missing_ok=True)
         except OSError:
             pass
-    return {"candidates": out, "cached": False}
+    return {"candidates":out,"cached":False,"search_region":scope}
 
 
 def focus_path(map_path):
@@ -237,14 +335,28 @@ def save_focus(root, entry, selected):
     if not isinstance(selected, dict) or not isinstance(entry, dict):
         return
     ident, kind, osm_id = entry.get("id", ""), selected.get("osm_type"), selected.get("osm_id")
-    if not re.fullmatch(r"pack-[0-9a-f]{14}", ident) or kind not in ("node", "way", "relation"):
+    if not re.fullmatch(r"pack-[0-9a-f]{14}", ident):
         return
-    if not isinstance(osm_id, str) or not re.fullmatch(r"[0-9]{1,18}", osm_id):
+    details = {"search_region":_clean(selected.get("search_region"),32)}
+    if kind in ("node","way","relation") and isinstance(osm_id,str) and re.fullmatch(r"[0-9]{1,18}",osm_id):
+        details.update(kind=kind,osm=osm_id)
+    if not details["search_region"] and "kind" not in details:
         return
     path = Path(root) / "regions" / (ident + ".osm.gz")
+    # Re-downloading the same pack from manual coordinates must not erase
+    # an already confirmed footprint or city.
     if path.is_file():
         try:
-            _atomic(focus_path(path), json.dumps({"kind": kind, "osm": osm_id}, ensure_ascii=False).encode("utf-8"))
+            try:
+                previous=focus_path(path)
+                current=json.loads(previous.read_text(encoding="utf-8")) if previous.stat().st_size<1000 else {}
+            except (OSError, ValueError):
+                current={}
+            if isinstance(current,dict):
+                for k in ("kind","osm","search_region"):
+                    if not details.get(k) and isinstance(current.get(k),str):
+                        details[k]=current[k]
+            _atomic(focus_path(path),json.dumps(details,ensure_ascii=False).encode("utf-8"))
         except OSError:
             pass
 
@@ -322,7 +434,24 @@ CATEGORY_LABELS = {**NATURE_LABELS, "university": "大学", "college": "学院",
                    "transport_station": "车站", "bus_stop": "公交站", "attraction": "景点",
                    "viewpoint": "观景点", "museum": "博物馆", "shopping": "购物中心"}
 
-def local_places(index, map_path):
+def region_for_map(index, map_path):
+    f=focus_path(map_path)
+    try:
+        if f.stat().st_size<1000:
+            region=_clean(json.loads(f.read_text(encoding="utf-8")).get("search_region"),32)
+            if region:
+                return region
+    except (OSError,ValueError,AttributeError):
+        pass
+    if index.root is not None:
+        names=Counter(_clean(el.get("v"),32) for el in index.root.iter("tag") if el.get("k")=="addr:city")
+        names.pop("",None)
+        if names and (best:=names.most_common(1)[0])[1] >= sum(names.values())*.7:
+            return best[0]
+    return ""
+
+
+def local_places(index, map_path, *, whole_index=False):
     root = getattr(index, "root", None)
     if root is None:  # The optional Shanghai's full-city DB is not a small downloaded area.
         return {"places": [], "bounded": False}
@@ -363,8 +492,8 @@ def local_places(index, map_path):
 
     out.sort(key=priority)
     # Leave room for nearby results even if the selected site has many named amenities.
-    if polygon:
+    if polygon and not whole_index:
         inside = [p for p in out if p["scope"] != "附近"][:180]
         nearby = [p for p in out if p["scope"] == "附近"][:140]
         out = sorted(inside + nearby, key=priority)
-    return {"places": out[:320], "bounded": bool(polygon)}
+    return {"places": out[:12000 if whole_index else 320], "bounded": bool(polygon)}
