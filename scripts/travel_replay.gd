@@ -64,6 +64,7 @@ func _present() -> void:
             map_replay.external_clock=true
             map_replay.travel_mode=str(leg["mode"])
             var stage_label:=str(leg.get("connection",""))
+            if stage_label in ["推行接驳","步行接驳"]: stage_label="步行"
             if stage_label.is_empty():
                 stage_label="到站停留" if leg.get("hold",false) else "路线回放"
             map_replay.stage_caption="%d/%d · %s" % [i+1,legs.size(),stage_label]

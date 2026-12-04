@@ -124,7 +124,15 @@ func _load_route() -> void:
     _texture_scale = VIEW.size / Vector2(base.get_size())
     _actor_world_scale = actor_world_scale(payload, _texture_scale.y)
     points = payload["points"]
-    named_stops = payload["stops"]
+    named_stops = payload["stops"].duplicate(true)
+    # Display old saved checkpoints with the concise labels too, without editing saves.
+    for stop in named_stops:
+        var label:=str(stop[0])
+        for suffix in ["（推行接驳）","（步行接驳）"]:
+            var clean:=label.trim_suffix(suffix)
+            if clean in ["骑行起点","骑行终点","上车点","下车点"]:
+                stop[0]=clean
+                break
     _events=payload.get("events",[])
     for event in _events:
         if event.get("room")=="wanda_lobby":
