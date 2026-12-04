@@ -19,9 +19,12 @@ var _duration := 30.0
 const PINS_PATH := "user://saved-places.json"
 var _saved_pins: Dictionary = {}
 var _temporary_pins: Array = []
+const CrossRegionDialog := preload("res://scripts/cross_region_dialog.gd")
+var _cross_dialog: ConfirmationDialog
 
 func _ready() -> void:
     super._ready()
+    cross_region_requested.connect(_open_cross_region)
     run_requested.connect(_preview)
     history_requested.connect(_show_saved_replays)
     history_replay_requested.connect(_play_saved_replay)
@@ -42,6 +45,21 @@ func _ready() -> void:
     _worker_timer.wait_time=.15
     _worker_timer.timeout.connect(_check_worker)
     add_child(_worker_timer)
+
+func _open_cross_region() -> void:
+    if busy: return
+    if not is_instance_valid(_cross_dialog):
+        _cross_dialog=CrossRegionDialog.new()
+        add_child(_cross_dialog)
+        _cross_dialog.lookup_requested.connect(func(side:String,area:String,query:String):
+            _run_job("cross_search",{"side":side,"area":area,"query":query}))
+        _cross_dialog.bake_requested.connect(func(params:Dictionary): _run_job("cross_bake",params))
+    var areas:Array=[]
+    for item in _region_options:
+        var id:=str(item.get("id",""))
+        if id.begins_with("pack-"): areas.append(str(item.get("city","")))
+    duration.apply()
+    _cross_dialog.start(areas,_city_value(city.selected),duration.value,diary.text)
 
 func _open_replay(path: String) -> void:
     if is_instance_valid(_replay_scene): return
@@ -200,6 +218,9 @@ func _job_status(message:String,error:bool=false) -> void:
     elif _op=="local_places":
         if error: _local_places_state.text="本机地图仍可使用；暂时无法显示常用地点。"
         return
+    elif _op in ["cross_search","cross_bake"] and is_instance_valid(_cross_dialog):
+        _cross_dialog.status_message(message,error)
+        if _worker_pid==-1: _cross_dialog.set_working(false)
     elif review.visible: review_status(message,error)
     else: show_status(message,error)
 
@@ -334,6 +355,11 @@ func _finish_worker(result: Variant) -> void:
     if _op=="search":
         show_found(result)
         return
+    if _op=="cross_search":
+        if is_instance_valid(_cross_dialog):
+            _cross_dialog.set_working(false)
+            _cross_dialog.found(result.get("side",""),result.get("area",""),result.get("query",""),result.get("candidates",[]))
+        return
     if _op in ["pin_map","local_map"]:
         var map_path:=str(result.get("map_path","")).replace("\\","/").simplify_path()
         if map_path.get_base_dir()!=_job_dir.path_join("output") or not FileAccess.file_exists(map_path):
@@ -348,6 +374,7 @@ func _finish_worker(result: Variant) -> void:
         show_status("生成的回放文件无法读取。", true)
         return
     _job_status("已生成，返回后可继续调整路线。")
+    if _op=="cross_bake" and is_instance_valid(_cross_dialog): _cross_dialog.hide()
     _open_replay(path)
 
 

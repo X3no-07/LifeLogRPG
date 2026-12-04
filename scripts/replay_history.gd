@@ -92,7 +92,8 @@ static func _valid_travel(data:Dictionary,folder:String,full:bool) -> bool:
     for i in range(legs.size()):
         var l:Variant=legs[i]
         if not l is Dictionary or not _name(l.get("start")) or not _name(l.get("end")): return false
-        if l.get("mode") not in MODES or not _number(l.get("t0")) or not _number(l.get("t1")): return false
+        var loading: bool=l.get("kind")=="loading" and l.get("mode")=="cross_region"
+        if (not loading and l.get("mode") not in MODES) or not _number(l.get("t0")) or not _number(l.get("t1")): return false
         if absf(float(l["t0"])-a)>.001 or float(l["t1"])<=a or float(l["t1"])>duration+.001: return false
         if l.get("kind")=="map":
             var scene_folder:=str(i)
@@ -101,6 +102,9 @@ static func _valid_travel(data:Dictionary,folder:String,full:bool) -> bool:
             if not _is_local(sub,"iso.json"): return false
             var map:=_read_object(sub.path_join("iso.json"))
             if not _valid_iso(map,sub,full,l.get("hold",false)==true) or absf(float(map["duration"])-(float(l["t1"])-a))>.001: return false
+        elif loading:
+            if i==0 or i+1==legs.size() or l.has("scene") or l.has("meters") or l.has("line"): return false
+            if l.get("visual_mode") not in ["generic","bus","subway","train","hsr","airplane"]: return false
         elif l.get("kind")!="transit" or not _name(l.get("line")):
             return false
         a=float(l["t1"])

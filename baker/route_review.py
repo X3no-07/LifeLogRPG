@@ -97,27 +97,32 @@ class PlaceIndex:
             seen.add(key);unique.append((name,source))
         return [_choice(n,s) for n,s in unique[:9]]
 
+    def select_one(self, part):
+        if not isinstance(part,dict) or not isinstance(part.get("name"),str) or not 2<=len(part["name"])<=100:
+            raise ValueError("地点选择无效，请返回后重新搜索。")
+        raw=part.get("osm")
+        if not isinstance(raw,str) or not raw.isascii() or not raw.isdigit() or len(raw)>18:
+            raise ValueError("地点选择无效，请返回后重新搜索。")
+        name=part["name"]; ident=int(raw); kind=part.get("kind")
+        if kind=="road":
+            candidate=next((s for n,s in self._roads(name,ident) if n==name),None)
+        else:
+            candidate=next((c for c in self.names.get(name,[]) if c[1:3]==(kind,ident)),None)
+        if not candidate:
+            raise ValueError(f"本地地图找不到「{name}」这项选择，请重选。")
+        return name,candidate
+
     def select(self, stops):
         if not isinstance(stops,list) or not 2<=len(stops)<=10:
             raise ValueError("确认路线需要 2 到 10 个地点。")
         hits=[]
         for part in stops:
-            if not isinstance(part,dict) or not isinstance(part.get("name"),str) or not 2<=len(part["name"])<=100:
-                raise ValueError("地点选择无效，请返回后重新搜索。")
-            raw=part.get("osm")
-            if not isinstance(raw,str) or not raw.isascii() or not raw.isdigit() or len(raw)>18:
-                raise ValueError("地点选择无效，请返回后重新搜索。")
-            name=part["name"]; ident=int(raw); kind=part.get("kind")
-            if kind=="road":
-                candidate=next((s for n,s in self._roads(name,ident) if n==name),None)
-            else:
-                candidate=next((c for c in self.names.get(name,[]) if c[1:3]==(kind,ident)),None)
-            if not candidate:
-                raise ValueError(f"本地地图找不到「{name}」这项选择，请重选。")
+            name,candidate=self.select_one(part)
             if hits and hits[-1][1][1:3]==candidate[1:3]:
                 raise ValueError("相邻的两个地点重复，请删除一个。")
             hits.append((name,candidate))
         return hits
+
 
 @contextmanager
 def open_index(path:Path):

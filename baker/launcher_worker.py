@@ -249,6 +249,14 @@ def main(argv: Optional[list] = None) -> int:
                 elif request.get("action")=="bike_plan":
                     progress("map")
                     result={"ok":True,**_bike_plan(request)}
+                elif request.get("action")=="cross_search":
+                    from .cross_region import search
+                    progress("local_places")
+                    result={"ok":True,**search(request)}
+                elif request.get("action")=="cross_bake":
+                    from .cross_region import bake
+                    log_path=bake(request,progress)
+                    result={"ok":True,"log_path":str(log_path)}
                 elif request.get("action") in ("preview","search","pin_map","local_map"):
                     result={"ok":True,**_review(request)}
                 else:

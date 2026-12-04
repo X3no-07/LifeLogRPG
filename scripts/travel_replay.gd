@@ -3,10 +3,13 @@ signal return_requested
 const JournalEventHud = preload("res://scripts/journal_event_hud.gd")
 const Pixels = preload("res://scripts/pixel_transport.gd")
 const MAP = preload("res://scenes/diary_replay.tscn")
+const TransitLoading := preload("res://scripts/transit_loading.gd")
 const CLOCK = preload("res://scripts/playback.gd")
 const MODES := {"walking":"步行","bicycling":"骑车","driving":"开车","bus":"公交","subway":"地铁","train":"火车"}
 var _event_hud: CanvasLayer
 var _events: Array=[]
+var _loading: CanvasLayer
+var _controls_layer: CanvasLayer
 var replay_path: String
 var duration: float
 var legs: Array
@@ -35,6 +38,8 @@ func _ready() -> void:
     _controls()
     _event_hud=JournalEventHud.new()
     add_child(_event_hud)
+    _loading=TransitLoading.new()
+    add_child(_loading)
     clock.start()
     _present()
 
@@ -66,6 +71,12 @@ func _present() -> void:
             add_child(map_replay)
     if is_instance_valid(map_replay):
         map_replay.travel_tick(clampf(now-float(leg["t0"]),0,float(leg["t1"])-float(leg["t0"])),clock.is_playing)
+    var loading := _uses_loading(leg)
+    if loading:
+        _loading.show_frame(str(leg.get("visual_mode",leg.get("mode",""))),now-float(leg["t0"]))
+    else:
+        _loading.hide()
+    _controls_layer.visible=not loading
     _sync_camera_button()
     _event_hud.update(_events,now)
     slider.set_value_no_signal(now)
@@ -87,8 +98,11 @@ func _sync_camera_button() -> void:
     camera_button.text=("镜头：局部" if local_camera else "镜头：全景") if available else "交通过场"
     camera_button.tooltip_text="点击或按 C，在全景和局部跟随之间切换" if available else "过场不显示地图；进入下一段地图后恢复所选镜头"
 
+func _uses_loading(leg: Dictionary) -> bool:
+    return leg.get("kind")=="loading" and leg.get("mode")=="cross_region"
+
 func _draw() -> void:
-    if stage<0 or legs[stage]["kind"]!="transit": return
+    if stage<0 or legs[stage]["kind"]!="transit" or _uses_loading(legs[stage]): return
     var l:Dictionary=legs[stage]
     var t:=clampf((float(clock.current_time)-float(l["t0"]))/(float(l["t1"])-float(l["t0"])),0,1)
     var text:String=MODES.get(l["mode"],"公共交通")
@@ -123,6 +137,7 @@ func _draw() -> void:
 func _controls() -> void:
     var layer:=CanvasLayer.new()
     layer.layer=20
+    _controls_layer=layer
     add_child(layer)
     var bar:=ColorRect.new()
     bar.position=Vector2(24,694); bar.size=Vector2(1232,73); bar.color=Color("#11242e")

@@ -23,6 +23,7 @@ const LEG_LABELS := ["步行","骑车","开车","公交","地铁","火车","请�
 var mode_picker: OptionButton
 signal run_requested(diary: String, duration: float, city: String)
 signal cancel_requested
+signal cross_region_requested
 signal history_requested
 signal history_replay_requested(job: String)
 signal search_requested(query: String)
@@ -284,6 +285,9 @@ func _build_form() -> void:
     history_button=_button("历史存档")
     history_button.pressed.connect(func(): history_requested.emit())
     top_row.add_child(history_button)
+    var cross_button:=_button("跨地区回放")
+    cross_button.pressed.connect(func(): cross_region_requested.emit())
+    top_row.add_child(cross_button)
     var map_download_button:=_button("下载地图")
     map_download_button.pressed.connect(_open_region_downloader)
     top_row.add_child(map_download_button)

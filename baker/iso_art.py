@@ -173,6 +173,10 @@ def _write_map(plan,osm,duration,city,path,route,project,base,front,
         from .diary_events import map_timeline
         timed,intervals=map_timeline(plan["waypoints"],plan["stops"],events,duration,locked=locked_events)
         points=[[*project(route[i]),t] for i,t in timed]
+    elif divisor==0:
+        # Explicit stationary scenes (e.g. either end of a cross-area cut).
+        px,py=project(route[0])
+        points=[[px,py,0.0],[px,py,duration]]
     else:
         points=[[*project((p["lon"],p["lat"])),p["m"]/divisor*duration] for p in plan["waypoints"]]
     payload=dict(w=base.width,h=base.height,city=city,art_source=art_source,surface_profile=surface_profile,overture_ocean=overture_ocean,
