@@ -50,7 +50,8 @@ def test_cross_search_does_not_choose_campus_for_user(packs):
     b=_search(packs,"崂山校区","中国海洋大学")
     assert "西海岸" in a[0]["name"] and "崂山" in b[0]["name"]
     assert a[0]["osm"]!=b[0]["osm"]
-    assert not _search(packs,"城南商业区","中国海洋大学")
+    cities = [r["area"] for r in _search(packs,"城南商业区","中国海洋大学")]
+    assert cities == ["西海岸校区","崂山校区"]
 
 
 def test_cross_search_excludes_clipped_dependencies(packs):
@@ -156,3 +157,49 @@ def test_multi_area_missing_one_checkpoint_fails_before_drawing(packs):
     with pytest.raises(ValueError,match="已下载地图"):
         bake(req,lambda _:None,draw=lambda *_: pytest.fail("partial replay"))
     assert not (packs/"result").exists()
+
+
+def _pin_stop(lon=120.1002, lat=36.0001, *, osm="11223344556677"):
+    return {"area":"西海岸校区","place":{"name":"手标校门","kind":"pin","osm":osm,
+                                            "lon":lon,"lat":lat}}
+
+
+def test_local_candidates_precede_labeled_fallback(packs):
+    rows = _search(packs,"崂山校区","本地路口",side="checkpoint")
+    assert [r["area"] for r in rows] == ["崂山校区","西海岸校区","城南商业区"]
+    assert all(r["name"]=="本地路口" for r in rows)
+    assert len({r["osm"] for r in rows})==3
+
+
+def test_cross_bake_keeps_exact_pin_for_zero_distance_hold(packs):
+    point = _pin_stop()
+    req={**_request(packs),"checkpoints":[_stops(packs)[0],point]}
+    drawn=[]
+    def draw(endpoint, dest, _seconds):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        drawn.append(endpoint)
+    out=bake(req, lambda _:None, draw=draw)
+    raw=json.loads(out.read_text(encoding="utf-8"))
+    assert drawn[-1][2][3] == (120.1002,36.0001)
+    assert raw["legs"][-1]["pin"] == {"lon":120.1002,"lat":36.0001,
+                                       "osm":"11223344556677","area":"西海岸校区"}
+    assert raw["legs"][-1]["hold"] is True and raw["legs"][-1]["meters"]==0
+    assert raw["legs"][1]["kind"]=="loading" and "meters" not in raw["legs"][1]
+
+
+def test_cross_pin_rejects_points_outside_pack(packs):
+    req={**_request(packs),"checkpoints":[_stops(packs)[0],_pin_stop(lon=120.05)]}
+    with pytest.raises(ValueError,match="不在.*地图范围"):
+        bake(req,lambda _:None,draw=lambda *_: pytest.fail("unverified pin rendered"))
+
+
+def test_cross_pin_rejects_points_far_from_pedestrian_roads(packs):
+    req={**_request(packs),"checkpoints":[_stops(packs)[0],_pin_stop(lat=36.009)]}
+    with pytest.raises(ValueError,match="离最近可步行道路"):
+        bake(req,lambda _:None,draw=lambda *_: pytest.fail("unverified pin rendered"))
+
+
+def test_adjacent_pin_duplicate_detected_even_with_different_ids(packs):
+    req={**_request(packs),"checkpoints":[_stops(packs)[0],_pin_stop(),_pin_stop(osm="332211")]}
+    with pytest.raises(ValueError,match="相邻的两个地点重复"):
+        bake(req,lambda _:None,draw=lambda *_: pytest.fail("duplicate rendered"))

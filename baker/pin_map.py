@@ -110,7 +110,7 @@ def get_pin_map(city, cached, output_dir, request):
     x,y=request.get("lon"),request.get("lat")
     label=request.get("focus_name")
     focus={"lon":float(x),"lat":float(y),"name":label[:95]} if (
-        view_only and type(x) in (int,float) and type(y) in (int,float) and w<=x<=e and s<=y<=n
+        (view_only or request.get("action")=="cross_pin_map") and type(x) in (int,float) and type(y) in (int,float) and w<=x<=e and s<=y<=n
         and isinstance(label,str) and label.strip()) else {}
     return {"map_path":str(out),"bbox":list(bounds),"building_release":building_release,
             "overture_ocean":has_ocean,"preview_only":view_only,"focus":focus,

@@ -21,6 +21,7 @@ var _saved_pins: Dictionary = {}
 var _temporary_pins: Array = []
 const CrossRegionDialog := preload("res://scripts/cross_region_dialog.gd")
 var _cross_dialog: ConfirmationDialog
+var _cross_pin_area:=""
 
 func _ready() -> void:
     super._ready()
@@ -56,6 +57,7 @@ func _open_cross_region() -> void:
         add_child(_cross_dialog)
         _cross_dialog.lookup_requested.connect(func(side:String,area:String,query:String):
             _run_job("cross_search",{"side":side,"area":area,"query":query}))
+        _cross_dialog.pin_map_requested.connect(_open_cross_pin_map)
         _cross_dialog.bake_requested.connect(func(params:Dictionary): _run_job("cross_bake",params))
     var areas:Array=[]
     for item in _region_options:
@@ -63,6 +65,16 @@ func _open_cross_region() -> void:
         if id.begins_with("pack-"): areas.append(str(item.get("city","")))
     duration.apply()
     _cross_dialog.start(areas,_city_value(city.selected),duration.value,diary.text)
+
+func _open_cross_pin_map(area:String,focus:Dictionary) -> void:
+    if busy or area.is_empty(): return
+    _cross_pin_area=area
+    var details:Dictionary={"city":area}
+    if focus.has("lon") and focus.has("lat"):
+        details.merge({"lon":focus["lon"],"lat":focus["lat"],"focus_name":focus.get("name","")})
+    _run_job("cross_pin_map",details)
+    if _worker_pid==-1 and is_instance_valid(_cross_dialog): _cross_dialog.set_working(false)
+
 
 func _open_replay(path: String) -> void:
     if is_instance_valid(_replay_scene): return
@@ -230,7 +242,7 @@ func _job_status(message:String,error:bool=false) -> void:
     elif _op=="local_places":
         if error: _local_places_state.text="本机地图仍可使用；暂时无法显示常用地点。"
         return
-    elif _op in ["cross_search","cross_bake"] and is_instance_valid(_cross_dialog):
+    elif _op in ["cross_search","cross_bake","cross_pin_map"] and is_instance_valid(_cross_dialog):
         _cross_dialog.status_message(message,error)
         if _worker_pid==-1: _cross_dialog.set_working(false)
     elif review.visible: review_status(message,error)
@@ -265,7 +277,7 @@ func _run_job(op:String, extra:Dictionary={}) -> void:
         return
     var payload:Dictionary={"region_cache":ProjectSettings.globalize_path("user://map-packs"),"action":op,"duration":_duration,"output_dir":output_dir,"city":_route_city}
     if op in ["preview","bake","bike_plan"]: payload["input"]=_draft
-    if op not in ["pin_map","local_map","local_places","place_lookup","download_pack","delete_pack"]: payload["pins"]=_pins_for_city()
+    if op not in ["pin_map","local_map","local_places","place_lookup","download_pack","delete_pack","cross_pin_map"]: payload["pins"]=_pins_for_city()
     payload.merge(extra,true)
     request.store_string(JSON.stringify(payload))
     request.close()
@@ -377,13 +389,17 @@ func _finish_worker(result: Variant) -> void:
             _cross_dialog.set_working(false)
             _cross_dialog.found(result.get("side",""),result.get("area",""),result.get("query",""),result.get("candidates",[]))
         return
-    if _op in ["pin_map","local_map"]:
+    if _op in ["pin_map","local_map","cross_pin_map"]:
         var map_path:=str(result.get("map_path","")).replace("\\","/").simplify_path()
         if map_path.get_base_dir()!=_job_dir.path_join("output") or not FileAccess.file_exists(map_path):
             _job_status("无法读取地图预览。",true)
             return
         result["map_path"]=map_path
-        if _op=="local_map": show_local_map(result)
+        if _op=="cross_pin_map":
+            if is_instance_valid(_cross_dialog):
+                _cross_dialog.set_working(false)
+                _cross_dialog.show_pin_map(_cross_pin_area,result)
+        elif _op=="local_map": show_local_map(result)
         else: show_pin_map(result)
         return
     var path := str(result.get("log_path", "")).replace("\\", "/").simplify_path()

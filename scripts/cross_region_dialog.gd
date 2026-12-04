@@ -2,6 +2,9 @@ extends ConfirmationDialog
 ## Ordered checkpoints selected from any number of downloaded maps.
 signal lookup_requested(side:String, area:String, query:String)
 signal bake_requested(parameters:Dictionary)
+signal pin_map_requested(area:String, focus:Dictionary)
+
+const PinPicker := preload("res://scripts/pin_picker.gd")
 
 const MODE_KEYS := ["generic","bus","subway","train","hsr","airplane"]
 const MODE_LABELS := ["通用","公交","地铁","火车","高铁","飞机"]
@@ -18,6 +21,15 @@ var _up: Button
 var _down: Button
 var _delete: Button
 var _status: Label
+var _map_button: Button
+var _pin_popup: AcceptDialog
+var _pin_canvas: Control
+var _pin_caption: Label
+var _pin_name: LineEdit
+var _pin_area := ""
+var _pin_request_area := ""
+var _pin := {}
+var _last_pin_id := 0
 var _note: Label
 var _mode: OptionButton
 var _duration: float
@@ -46,6 +58,7 @@ func _ready() -> void:
     var left:=_column(cols,"回放顺序")
     var right:=_column(cols,"查找地点")
     _queue=_list(left,216)
+    _queue.name="CrossOrder"
     _queue.item_selected.connect(func(_idx:int): _sync())
     var order:=HBoxContainer.new()
     left.add_child(order)
@@ -60,17 +73,23 @@ func _ready() -> void:
     var query_row:=HBoxContainer.new()
     right.add_child(query_row)
     _query=LineEdit.new()
-    _query.placeholder_text="在所选地图里搜地点"
+    _query.placeholder_text="搜索地点（优先所选地图）"
     _query.size_flags_horizontal=Control.SIZE_EXPAND_FILL
     _query.max_length=60
     query_row.add_child(_query)
     _query.text_changed.connect(func(_value:String): _clear_candidates())
     _query.text_submitted.connect(func(_value:String): _lookup())
     _search_button=_button(query_row,"搜索",_lookup)
-    _pick=_list(right,130)
+    _pick=_list(right,166)
+    _pick.name="CrossCandidates"
     _pick.item_selected.connect(func(_idx:int): _sync())
     _pick.item_activated.connect(func(_idx:int): _append())
-    _add_button=_button(right,"添加选中地点",_append)
+    var place_actions := HBoxContainer.new()
+    right.add_child(place_actions)
+    _add_button=_button(place_actions,"添加选中地点",_append)
+    _map_button=_button(place_actions,"在地图上标点",_request_pin_map)
+    _map_button.tooltip_text="在当前地图上点选；选中候选时，打开该候选所在地图。"
+    _make_pin_popup()
     var modes:=HBoxContainer.new()
     body.add_child(modes)
     modes.add_child(_label("过场动画",16))
@@ -115,6 +134,8 @@ func start(areas:Array, active:String, seconds:float, draft:String) -> void:
     _duration=seconds
     _busy=false
     _mode.select(0)
+    _pin_request_area=""
+    _pin_popup.hide()
     _checkpoints.clear()
     _area_pick.clear()
     _area_pick.add_item("选择已下载地图")
@@ -133,7 +154,7 @@ func start(areas:Array, active:String, seconds:float, draft:String) -> void:
     _clear_candidates()
     _refresh_queue()
     status_message("" if areas.size()>=2 else "请先下载至少两张地区地图。",areas.size()<2)
-    popup_centered(Vector2i(710,460))
+    popup_centered(Vector2i(780,490))
 
 func _area() -> String:
     return str(_area_pick.get_selected_metadata())
@@ -153,8 +174,12 @@ func found(key:String,area:String,query:String,rows:Array) -> void:
     if key!="checkpoint" or not visible or _area()!=area or _query.text.strip_edges()!=query: return
     _rows=rows
     for row in rows:
-        _pick.add_item("%s · %s" % [str(row.get("name","")),str(row.get("category_label","地点"))])
-    status_message("选中地点后添加。" if not rows.is_empty() else "所选地图中未找到地点。可换个简称再试。",rows.is_empty())
+        var row_area := str(row.get("area",area))
+        var caption := "%s · %s" % [str(row.get("name","")),row_area]
+        var k := _pick.add_item(caption)
+        _pick.set_item_tooltip(k,"%s · %s" % [caption,str(row.get("category_label","地点"))])
+    status_message("找到 %d 个候选。确认地图和名称后添加。" % rows.size() if not rows.is_empty() else "已下载地图中没有匹配地点。可换个简称，或直接在地图上标点。",rows.is_empty())
+    _sync()
 
 func set_working(value:bool) -> void:
     _busy=value
@@ -172,7 +197,7 @@ func _refresh_queue(index:int=-1) -> void:
     _queue.clear()
     for i in range(_checkpoints.size()):
         var stop:Dictionary=_checkpoints[i]
-        _queue.add_item("%d. %s" % [i+1,str(stop["place"].get("name",""))])
+        _queue.add_item("%d. %s · %s" % [i+1,str(stop["place"].get("name","")),str(stop["area"])])
         _queue.set_item_tooltip(i,str(stop["area"]))
     if index>=0 and index<_queue.item_count: _queue.select(index)
     _sync()
@@ -180,9 +205,99 @@ func _refresh_queue(index:int=-1) -> void:
 func _append() -> void:
     if _busy or _add_button.disabled: return
     var row:Dictionary=_rows[_selected(_pick)]
-    _checkpoints.append({"area":_area(),"place":row.duplicate(true)})
+    _add_checkpoint(str(row.get("area",_area())),row)
+
+func _add_checkpoint(area:String, row:Dictionary) -> void:
+    if area.is_empty() or _checkpoints.size()>=MAX_STOPS: return
+    _checkpoints.append({"area":area,"place":row.duplicate(true)})
     status_message("")
     _refresh_queue(_checkpoints.size()-1)
+
+func _make_pin_popup() -> void:
+    _pin_popup=AcceptDialog.new()
+    _pin_popup.name="CrossPinDialog"
+    _pin_popup.dialog_hide_on_ok=false
+    _pin_popup.ok_button_text="加到回放顺序"
+    _pin_popup.theme=theme
+    add_child(_pin_popup)
+    var panel := VBoxContainer.new()
+    panel.add_theme_constant_override("separation",10)
+    _pin_popup.add_child(panel)
+    _pin_caption=_label("点门口附近的道路。滚轮缩放，放大后可拖动。",15)
+    panel.add_child(_pin_caption)
+    _pin_canvas=PinPicker.new()
+    _pin_canvas.name="CrossPinCanvas"
+    _pin_canvas.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    _pin_canvas.custom_minimum_size=Vector2(650,315)
+    panel.add_child(_pin_canvas)
+    _pin_canvas.picked.connect(_mark_pin)
+    var controls := HBoxContainer.new()
+    controls.add_theme_constant_override("separation",8)
+    panel.add_child(controls)
+    _button(controls,"放大",func(): _pin_canvas.center_zoom(1.35))
+    _button(controls,"缩小",func(): _pin_canvas.center_zoom(1.0/1.35))
+    _pin_name=LineEdit.new()
+    _pin_name.name="CrossPinName"
+    _pin_name.placeholder_text="给地点起个名字（如：校区东门）"
+    _pin_name.max_length=36
+    _pin_name.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    _pin_name.text_changed.connect(func(_value:String): _sync_pin())
+    _pin_name.text_submitted.connect(func(_value:String): _accept_pin())
+    controls.add_child(_pin_name)
+    _button(controls,"返回",func(): _pin_popup.hide())
+    _pin_popup.confirmed.connect(_accept_pin)
+
+func _request_pin_map() -> void:
+    if _busy or _map_button.disabled: return
+    var focus := {}
+    var i := _selected(_pick)
+    _pin_request_area=_area()
+    if i>=0 and i<_rows.size():
+        focus=_rows[i]
+        _pin_request_area=str(focus.get("area",_pin_request_area))
+    set_working(true)
+    status_message("正在打开离线地图…")
+    pin_map_requested.emit(_pin_request_area,focus)
+
+func show_pin_map(area:String, data:Dictionary) -> void:
+    set_working(false)
+    if not visible or area!=_pin_request_area: return
+    var payload := data.duplicate()
+    payload["preview_only"]=false
+    if not _pin_canvas.load_map(payload):
+        status_message("地图没有加载成功，请重试。",true)
+        return
+    _pin_area=area
+    _pin.clear()
+    _pin_name.clear()
+    _pin_caption.text="点门口附近的道路。滚轮缩放，放大后可拖动。"
+    _pin_popup.title="地图标点 · "+area
+    _pin_canvas.custom_minimum_size.y=340
+    _sync_pin()
+    status_message("")
+    _pin_popup.popup_centered(Vector2i(810,480))
+    var focus:Variant=payload.get("focus")
+    if focus is Dictionary and focus.has("lon") and focus.has("lat"):
+        _pin_canvas.center_on.call_deferred(float(focus["lon"]),float(focus["lat"]))
+
+func _mark_pin(lon:float,lat:float) -> void:
+    _pin={"lon":lon,"lat":lat}
+    _pin_caption.text="已选 %.5f，%.5f。取个名字，然后加入回放。" % [lon,lat]
+    _sync_pin()
+
+func _sync_pin() -> void:
+    _pin_popup.get_ok_button().disabled = _pin.is_empty() or _pin_name.text.strip_edges().length()<2
+
+func _accept_pin() -> void:
+    if not _pin_popup.visible or _pin_popup.get_ok_button().disabled: return
+    var point := _pin.duplicate()
+    _last_pin_id=maxi(_last_pin_id+1,int(Time.get_unix_time_from_system()*1000000.0))
+    point["osm"]=str(_last_pin_id)
+    point["name"]=_pin_name.text.strip_edges()
+    point["kind"]="pin"
+    point["category"]="user_pin"
+    _add_checkpoint(_pin_area,point)
+    _pin_popup.hide()
 
 func _move(direction:int) -> void:
     var a:=_selected(_queue)
@@ -207,6 +322,7 @@ func _sync() -> void:
         list.mouse_filter=Control.MOUSE_FILTER_IGNORE if _busy else Control.MOUSE_FILTER_STOP
     _search_button.disabled=_busy or _area().is_empty() or _query.text.strip_edges().length()<2
     _add_button.disabled=_busy or _selected(_pick)<0 or _selected(_pick)>=_rows.size() or _checkpoints.size()>=MAX_STOPS
+    _map_button.disabled=_busy or _area().is_empty() or _checkpoints.size()>=MAX_STOPS
     var i:=_selected(_queue)
     _up.disabled=_busy or i<=0
     _down.disabled=_busy or i<0 or i>=_checkpoints.size()-1
@@ -217,7 +333,13 @@ func _sync() -> void:
     for row in _checkpoints:
         areas[row["area"]]=true
         var place:Dictionary=row["place"]
-        if not previous.is_empty() and previous.get("kind")==place.get("kind") and previous.get("osm")==place.get("osm"): duplicate=true
+        if not previous.is_empty() and previous.get("kind")==place.get("kind"):
+            if place.get("kind")=="pin":
+                var a:=Vector2(float(previous["lon"]),float(previous["lat"]))
+                var b:=Vector2(float(place["lon"]),float(place["lat"]))
+                if a.distance_to(b)<0.000008: duplicate=true
+            elif previous.get("osm")==place.get("osm"):
+                duplicate=true
         previous=place
     _note.text="相邻地点重复，请删除一个。" if duplicate else ("至少选两张地区地图中的地点。" if _checkpoints.size()>=2 and areas.size()<2 else "按顺序添加地点（%d/%d）" % [_checkpoints.size(),MAX_STOPS])
     get_ok_button().disabled=_busy or areas.size()<2 or duplicate

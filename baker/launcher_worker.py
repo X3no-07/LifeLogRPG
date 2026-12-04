@@ -77,7 +77,7 @@ def _bundled_place_aliases(text, map_path, city, pins):
 def _review(request):
     from .route_review import open_index
     action=request["action"]
-    if action in ("pin_map","local_map"):
+    if action in ("pin_map","local_map","cross_pin_map"):
         from .pin_map import get_pin_map
         return get_pin_map(request.get("city"),_map_file(request),request.get("output_dir"),request)
     raw=request.get("input") if action=="preview" else request.get("query")
@@ -262,7 +262,7 @@ def main(argv: Optional[list] = None) -> int:
                     from .cross_region import bake
                     log_path=bake(request,progress)
                     result={"ok":True,"log_path":str(log_path)}
-                elif request.get("action") in ("preview","search","pin_map","local_map"):
+                elif request.get("action") in ("preview","search","pin_map","local_map","cross_pin_map"):
                     result={"ok":True,**_review(request)}
                 else:
                     log_path = _bake(request, progress)

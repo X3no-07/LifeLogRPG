@@ -265,6 +265,12 @@ def shortest(g, nodes, a, b):
     raise ValueError("两个景点之间没有连通的步行路径，未使用直线回退")
 
 
+def validate_pin_road_distance(name, distance):
+    """Use the same mapped-road limit for diary and cross-region pins."""
+    if distance > 85:
+        raise ValueError(f"「{name}」离最近可步行道路 {distance:.0f} 米，请把选点移到门口附近的道路。")
+
+
 def plan_diary(diary: str, osm_xml: str, *, matched=None) -> dict:
     """Match mapped attractions then route on actual pedestrian edges; no external clients."""
     nodes, g, names = parse_osm(ET.fromstring(osm_xml) if isinstance(osm_xml, str) else osm_xml)
@@ -308,8 +314,8 @@ def plan_diary(diary: str, osm_xml: str, *, matched=None) -> dict:
                     nearest = other
                     break
         gap = meters(nodes[nearest], center)
-        if kind=="pin" and gap>85:
-            raise ValueError(f"「{name}」离最近可步行道路 {gap:.0f} 米，请把选点移到门口附近的道路。")
+        if kind == "pin":
+            validate_pin_road_distance(name, gap)
         if gap > 150:
             raise ValueError(
                 f"「{name}」距离最近可步行路网 {gap:.0f} 米，请检查地图范围"
