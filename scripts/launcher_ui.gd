@@ -2107,6 +2107,8 @@ func install_region_result(entry:Dictionary,cached:bool,landcover:String="osm") 
     var surface_note:="卫星地表已缓存" if landcover=="worldcover" else "地表仅用 OSM 标注"
     if entry.has("overture_release"):
         surface_note+=" · Overture 已核对，新增 %d 个轮廓" % int(entry.get("overture_buildings",0))
+    if entry.get("elevation_status")=="ready": surface_note+=" · 海拔已缓存"
+    elif entry.get("elevation_status")=="unavailable": surface_note+=" · 海拔未取到，暂用平面"
     if int(entry.get("ocean_areas",0))>0: surface_note+=" · 海面已缓存"
     elif entry.get("ocean_status")=="unavailable": surface_note+=" · 海面数据未取到，可重新下载"
     show_status(("%s · 已可离线用 · %.2f MB 路网和地物 · %d 条道路 / %d 个建筑要素 · %s" % [

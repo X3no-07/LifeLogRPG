@@ -14,17 +14,19 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
         prepared=frame is not None
         height_counts=None
         overture_ocean=False
+        terrain_meta=None
         if not prepared:
             frame, meta = make_frame(route,osm,downloaded_region,buffer_m,use_prepared=False,return_meta=True)
             height_counts=meta.get("height_counts")
             overture_ocean=bool(meta.get("overture_ocean"))
+            terrain_meta=meta.get("terrain")
         source="tinyworlds-jining-showcase" if prepared else "tinyworlds-downloaded-original"
         surface_profile=("jining-showcase" if downloaded_region.get("id")=="jining-schools" else
                          ("regional-esa" if has_satellite_layer(downloaded_region) else "regional-osm"))
         return _write_map(plan,osm,duration,city,path,route,frame.project,frame.ground,frame.foreground,
             building_release,events,locked_events,art_source=source,
             vertical_pixels_per_metre=frame.vertical_pixels_per_metre,surface_profile=surface_profile,
-            height_counts=height_counts,overture_ocean=overture_ocean)
+            height_counts=height_counts,overture_ocean=overture_ocean,terrain=terrain_meta)
     if not buffer_m:
         from .westlake_art import open_frame, open_region_frame
         frame = open_frame(route) if city == "杭州" else None
@@ -161,7 +163,7 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
 
 
 def _write_map(plan,osm,duration,city,path,route,project,base,front,
-               building_release,events,locked_events,art_source="procedural",vertical_pixels_per_metre=0.0,surface_profile="",height_counts=None,overture_ocean=False):
+               building_release,events,locked_events,art_source="procedural",vertical_pixels_per_metre=0.0,surface_profile="",height_counts=None,overture_ocean=False,terrain=None):
     final=base.copy()
     if art_source == "procedural":
         final.paste(front,mask=front.getchannel("A"))
@@ -179,6 +181,17 @@ def _write_map(plan,osm,duration,city,path,route,project,base,front,
         points=[[px,py,0.0],[px,py,duration]]
     else:
         points=[[*project((p["lon"],p["lat"])),p["m"]/divisor*duration] for p in plan["waypoints"]]
+    if terrain and len(points)>1:
+        from .zero_key import meters
+        src=[route[i] for i,_ in timed] if events else route
+        projected=[]
+        for a,b,p,q in zip(src,src[1:],points,points[1:]):
+            projected.append(p)
+            pieces=min(200,max(1,math.ceil(meters(a,b)/15)))
+            for i in range(1,pieces):
+                u=i/pieces
+                projected.append([*project((a[0]+u*(b[0]-a[0]),a[1]+u*(b[1]-a[1]))),p[2]+u*(q[2]-p[2])])
+        points=[*projected,points[-1]]
     payload=dict(w=base.width,h=base.height,city=city,art_source=art_source,surface_profile=surface_profile,overture_ocean=overture_ocean,
         vertical_pixels_per_metre=vertical_pixels_per_metre,meters=plan["total_m"],duration=duration,building_release=building_release,height_layer=osm.get("height_layer",""),
         points=points,
@@ -186,6 +199,8 @@ def _write_map(plan,osm,duration,city,path,route,project,base,front,
           next(p for p in plan["waypoints"] if p["osm_node"]==s["route_node"] and abs(p["m"]-s["arrival_m"])<.01)["lat"]))] for s in plan["stops"]])
     if events:
         payload["events"]=intervals
+    if terrain:
+        payload["terrain"]={**terrain,"source":"Mapzen / AWS Terrain Tiles"}
     if height_counts is not None:
         payload["height_counts"]=height_counts
     path.write_text(json.dumps(payload,ensure_ascii=False,separators=(",",":")),encoding="utf-8")

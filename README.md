@@ -15,6 +15,8 @@
 
 点位和街景受公开地图覆盖限制。走路、骑行、开车分别用对应的路网；公交、地铁、火车按离线的有向站序匹配，不是实时规划。断路或地点不足时会提示，不能用直线冒充路线。地图数据 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。
 
+新下载的地区会尝试读取 [Mapzen / AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) 的公开高程，按约 30 米间距裁切成当地离线网格。数据来源与许可见 [Terrain Tiles attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)。地面、道路和回放脚点跟随此高程；小台阶与桥面高程并非实测，不用于判断坡度能否通行。缺数据或地势平坦时沿用平面画法。旧地区可按原范围重下，再生成回放；旧存档不变。
+
 ## 从源码启动
 
 需要 Godot 4.7（使用匹配版本的导出模板）、Python 3 和 Node.js 22+。从仓库根目录启动默认场景：

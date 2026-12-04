@@ -210,7 +210,7 @@ def _overture_status(map_file, xml, bounds, progress, fetch):
     return summary(data,len(packed))
 
 
-def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None,overture_fetch=None,ocean_fetch=None):
+def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None,overture_fetch=None,ocean_fetch=None,elevation_fetch=None):
     name=request.get("area_name","")
     if not isinstance(name,str) or not LABEL.fullmatch(name.strip()):
         raise ValueError("请给地图取一个 2–22 字的本地名称。")
@@ -233,6 +233,11 @@ def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None,over
         if ocean_fetch is None:
             return install_ocean(path,bounds,release,progress)
         return install_ocean(path,bounds,release,progress,fetch=ocean_fetch)
+    def elevation_status(path):
+        if elevation_fetch is None and any(f is not None for f in (fetch,overture_fetch,ocean_fetch)):
+            return {}
+        from .elevation import install as install_elevation
+        return install_elevation(path,bounds,progress,fetch=elevation_fetch)
     if water_fetch is None and fetch is None:
         water_fetch=fetch_relation
     if terrain_fetch is None and fetch is None:
@@ -257,6 +262,7 @@ def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None,over
                 except (OSError,ValueError,ET.ParseError,EOFError):
                     pass
             terrain=_terrain_status(filename,bounds,progress,terrain_fetch)
+            terrain.update(elevation_status(filename))
             return {"entry":entry,"cached":True,"water_areas_repaired":water_count,**terrain,**overture}
     if len(regions)>=MAX_PACKS:raise ValueError("最多保存 96 个地区地图。")
     root.mkdir(parents=True,exist_ok=True)
@@ -287,4 +293,5 @@ def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None,over
     _atomic(root/"regions.json",json.dumps({"regions":out},ensure_ascii=False,separators=(",",":")).encode())
     water_count=complete_water(filename,xml,progress,water_fetch)
     terrain=_terrain_status(filename,bounds,progress,terrain_fetch)
+    terrain.update(elevation_status(filename))
     return {"entry":entry,"cached":False,"water_areas_repaired":water_count,**terrain,**overture}

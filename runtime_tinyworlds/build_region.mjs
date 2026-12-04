@@ -5,6 +5,7 @@ import {makeGeo,makeProjection} from "./upstream/projection.js";
 import {sceneFrom} from "./upstream/render/scene.js";
 import {ChunkRenderer} from "./upstream/render/chunk.js";
 import {binRect} from "./upstream/render/bin.js";
+import {makeRelief,groundRelief} from "./relief.mjs";
 import {buildPalette,TRANSPARENT} from "./upstream/render/palette.js";
 import {PolySink,LineSink} from "./upstream/scene/sinks.js";
 import {hashString,rand} from "./upstream/scene/hash.js";
@@ -18,8 +19,15 @@ const composed=showcase||job.framing==="jining-showcase";
 const W=1440,H=880;
 const [west,south,east,north]=job.bounds;
 const lon0=(west+east)/2,lat0=(south+north)/2;
+const oceans=job.water.filter(w=>w.ocean && w.area);
+const reliefGrid=job.elevation&&Math.max(...job.elevation.meters)-Math.min(...job.elevation.meters)>=8 ? job.elevation : null;
 const init=makeProjection(makeGeo(lon0,lat0,0,.5));
-const raw=job.route.map(v=>init.toMap(...v));
+const initRelief=reliefGrid&&makeRelief(reliefGrid,init,oceans);
+const groundPoint=(p, proj, t)=>{
+  const [x,y]=proj.toMap(...p);
+  return [x,y-(t?proj.rise(t.point(...p)):0)];
+};
+const raw=job.route.map(v=>groundPoint(v,init,initRelief));
 const limits=(p,i)=>[Math.min(...p.map(a=>a[i])),Math.max(...p.map(a=>a[i]))];
 const [ax,bx]=limits(raw,0),[ay,by]=limits(raw,1);
 // Short strolls on small downloaded packs can use a tighter camera framing.
@@ -28,7 +36,8 @@ const targetZoom=composed?1.55:Math.max(1,Math.min(1.60,1/coverage));
 const zoomFit=Math.min(targetZoom,1220/Math.max(1,bx-ax),675/Math.max(1,by-ay));
 const geo=makeGeo(lon0,lat0,0,.5*zoomFit);
 const proj=makeProjection(geo);
-const route=job.route.map(p=>proj.toMap(...p));
+const relief=reliefGrid&&makeRelief(reliefGrid,proj,oceans);
+const route=job.route.map(p=>groundPoint(p,proj,relief));
 const [xx0,xx1]=limits(route,0),[yy0,yy1]=limits(route,1);
 const rect={x0:Math.round((xx0+xx1-W)/2),y0:Math.round((yy0+yy1-H)/2-14),w:W,h:H};
 if(composed){
@@ -51,6 +60,7 @@ if(composed){
 const sink=new PolySink(), vol=new PolySink(), lines=new LineSink(), groundKinds=[];
 const bArrays={base:[],top:[],roofH:[],roofShape:[],wall:[],roof:[],glass:[],pattern:[],flags:[],seed:[],ridge:[],center:[],area:[]};
 const pt=(p)=>proj.toMap(...p);
+const terrainBases=[];
 const heightCounts={osm_height:0,osm_levels:0,supplement:0,illustrative:0,default:0,mapped_parts:0};
 function addPoly(holder,rings) {
   const valid=rings.filter(p=>Array.isArray(p)&&p.length>=3);
@@ -64,6 +74,9 @@ const G={land:1,industrial:3,construction:5,crop:7,scrub:10,wetland:11,park:12,c
  forest:14,wood:14,lawn:15,grass:15,grassland:15,meadow:15,garden:16,sand:17,pitch:22,playground:27,
  housing:46,campus:47,shopfront:48,court:24,court_green:25,athletics:26,athletics_infield:49,
  pedestrian:28,plaza:28,parking:29,lake:30,swimming_pool:31,pier:32,path:33,rail:34,service:35,road:36,major:37,highway:38};
+const oceanArraySink=new PolySink();
+for(const f of oceans) addPoly(oceanArraySink,[f.nodes,...f.holes]);
+const oceanArrays=oceanArraySink.arrays("sea");
 const knownBox=[[west,south],[east,south],[east,north],[west,north],[west,south]];
 addPoly(sink,[knownBox]);groundKinds.push(G.land);
 for(const f of job.green) {
@@ -131,8 +144,10 @@ for(const f of job.buildings) {
   heightCounts[Object.hasOwn(heightCounts,f.height_basis)?f.height_basis:"default"]++;
   if(f.part)heightCounts.mapped_parts++;
   const roofH=Math.max(0,Math.min(style.roofH??0,h-base-.5));
-  bArrays.base.push(proj.rise(base));
-  bArrays.top.push(proj.rise(h-roofH));
+  const terrainBase=relief?relief.point(...proj.toLonLat(cx,cy)):0;
+  terrainBases.push(proj.rise(terrainBase));
+  bArrays.base.push(proj.rise(base+terrainBase));
+  bArrays.top.push(proj.rise(h-roofH+terrainBase));
   bArrays.roofH.push(proj.rise(roofH));
   for(const n of ["roofShape","wall","roof","glass","pattern"]) bArrays[n].push(style[n]);
   bArrays.flags.push(0);bArrays.seed.push(seed);
@@ -158,7 +173,19 @@ const scene=sceneFrom({arrays:{...sink.arrays("ground"),"ground.kind":Uint8Array
  "fog.d":fog},meta:{geo,bounds:{minX:rect.x0,minY:rect.y0,maxX:rect.x0+W,maxY:rect.y0+H},flora:"temperate",
  fog:{p0,q0,cell,cols,rows,start:120,end:490}}});
 const renderer=new ChunkRenderer(scene);
-const indices=renderer.render(binRect(scene,rect));
+const jobRect=relief?{...rect,h:H+relief.extra}:rect;
+const bins=binRect(scene,jobRect);
+if(relief) {
+  relief.rise=proj.rise;relief.lonLat=proj.toLonLat;
+  relief.paint=(r,j)=>groundRelief(r,j,relief,{
+    xy:oceanArrays["sea.xy"],vertStart:oceanArrays["sea.vertStart"],ringStart:oceanArrays["sea.ringStart"],
+    polygons:oceans.length
+  });
+  relief.at=(x,y)=>Math.round(proj.rise(relief.point(...proj.toLonLat(x,y))));
+  relief.buildingBase=terrainBases;
+  renderer.relief=relief;
+}
+const indices=renderer.render(bins);
 const pal=buildPalette().rgba;
 const ground=new Uint32Array(indices.length),front=new Uint32Array(indices.length);
 let visible=0;
@@ -172,5 +199,5 @@ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
 if(visible<2000)throw Error("No useful Tinyworlds pixels");
 fs.writeFileSync(path.join(out,"ground.rgba"),Buffer.from(ground.buffer));
 fs.writeFileSync(path.join(out,"front.rgba"),Buffer.from(front.buffer));
-fs.writeFileSync(path.join(out,"scene.json"),JSON.stringify({geo,rect,buildings:scene.vol.count,height_counts:heightCounts,
+fs.writeFileSync(path.join(out,"scene.json"),JSON.stringify({geo,rect,buildings:scene.vol.count,height_counts:heightCounts,terrain:relief?{datum:relief.datum,min:relief.min,max:relief.max,spread:relief.max-relief.min}:null,
  pipeline:"Tinyworlds ChunkRenderer / upstream 0d48a72688875b9642dca48ea63405f0704e40de"}));

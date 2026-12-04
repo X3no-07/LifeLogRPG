@@ -73,6 +73,7 @@ const BAYER8 = [
 ];
 export class ChunkRenderer {
     scene;
+    relief; // Optional regional DEM; upstream flat scenes never set this.
     sunP;
     sunQ;
     // ground space
@@ -274,7 +275,8 @@ export class ChunkRenderer {
                 });
                 continue;
             }
-            const h8 = Math.min(65535, Math.round((vol.top[v] + vol.roofH[v] * (shaped ? 0.5 : 1)) * 8));
+            const lift = this.relief?.buildingBase[v] ?? 0;
+            const h8 = Math.min(65535, Math.round((vol.top[v] - lift + vol.roofH[v] * (shaped ? 0.5 : 1)) * 8));
             fillPolygon(vol.xy, vol.vertStart, vol.ringStart[v], vol.ringStart[v + 1], gx0, gy0, GW, GH, (y, a, b) => {
                 const row = y * GW;
                 for (let i = row + a; i < row + b; i++)
@@ -719,12 +721,13 @@ export class ChunkRenderer {
             const sprite = treeSprite(scatter[n + 3], seed);
             const ramp = treeRamp(seed >>> 5, this.scene.flora);
             const left = x - sprite.anchorX - sx0;
-            const top = y - sprite.h + 1 - sy0;
+            const raise = this.relief?.at(x,y) ?? 0;
+            const top = y - sprite.h + 1 - sy0 - raise;
             for (let r = 0; r < sprite.h; r++) {
                 const py = top + r;
                 if (py < 0 || py >= SH)
                     continue;
-                const H = sprite.h - r;
+                const H = sprite.h - r + raise;
                 for (let c = 0; c < sprite.w; c++) {
                     const code = sprite.px[r * sprite.w + c];
                     if (code === 0)
@@ -752,6 +755,7 @@ export class ChunkRenderer {
         const { fog, vol } = this.scene;
         const out = new Uint16Array(job.w * job.h);
         const ctx = { gk, wd, GW };
+        const relief = this.relief?.paint(this,job);
         const fogSpan = fog.end - fog.start;
         const clip = this.scene.clip;
         for (let y = 0; y < job.h; y++) {
@@ -766,16 +770,20 @@ export class ChunkRenderer {
                     continue;
                 }
                 const H = hb[i];
+                const groundHit=relief?.lookup[o];
+                const groundRow=groundHit>=0 ? Math.floor(groundHit/GW)+gy0 : -Infinity;
+                if(relief && obj[i]!==0 && (groundRow>my+H+1 || !this.relief.matches(...this.relief.lonLat(mx,my+H)))) obj[i]=0;
                 const who = obj[i];
                 if (job.alone && who <= 0) {
                     out[o] = TRANSPARENT;
                     continue;
                 }
                 // where on the ground this surface stands
-                const gi = (my + H - gy0) * GW + (mx - gx0);
+                const gi = who===0 && relief ? groundHit : (my + H - gy0) * GW + (mx - gx0);
                 let c;
                 if (who === 0) {
-                    if (job.foggy) {
+                    if(relief && gi<0){out[o]=TRANSPARENT;continue}
+                    if (job.foggy && !relief) {
                         // the ground dissolves through an ordered dither, with a slow wobble so the edge is not a clean curve
                         const d = this.fogDistance(mx + 0.5, my + 0.5);
                         if (d > fog.start) {
@@ -787,28 +795,31 @@ export class ChunkRenderer {
                             }
                         }
                     }
-                    c = groundColor(ctx, gk[gi], mx, my, gi);
+                    c = groundColor(ctx, gk[gi], mx, relief?groundRow:my, gi);
                     if (gh[gi] > 6)
                         c = SHADOWED[c];
+                    if(relief?.lighting[o]===1) c=LIGHTER[c];
+                    if(relief?.lighting[o]===-1) c=DARKER[c];
                 }
                 else if (who === -2) {
                     c = col[i];
                 }
                 else if (who < 0) {
                     c = col[i];
-                    if (gh[gi - 3] > H * 8 + 160)
+                    if (gh[gi - 3] > (H - (this.relief?.at(mx,my+H) ?? 0)) * 8 + 160)
                         c = SHADOWED[c];
                 }
                 else {
                     c = col[i];
                     const f = face[i];
+                    const relativeH = H - (this.relief?.buildingBase[who - 1] ?? 0);
                     if (f === F_ROOF) {
-                        if (gh[gi] > H * 8 + 12)
+                        if (gh[gi] > relativeH * 8 + 12)
                             c = SHADOWED[c];
                     }
                     else if (f === F_WALL_LIT || f === F_WALL_HALF) {
                         // step off the wall towards the sun before asking, or the wall shades itself
-                        if (gh[gi + GW - 2] > H * 8 + 12)
+                        if (gh[gi + GW - 2] > relativeH * 8 + 12)
                             c = SHADOWED[c];
                     }
                     // edges: a light lip where a roof meets its own wall, a dark line wherever this object

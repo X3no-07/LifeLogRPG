@@ -52,7 +52,7 @@ def local_features(osm, xml=None, *, infer_missing_heights=False):
         pts=f.get("nodes",[])
         closed=len(pts)>=4 and pts[0]==pts[-1]
         if closed or (len(pts)>=2 and f.get("type") in ("river","canal")):
-            water.append({"nodes":pts,"holes":[p for p in f.get("holes",[]) if len(p)>=4 and p[0]==p[-1]],"area":closed})
+            water.append({"nodes":pts,"holes":[p for p in f.get("holes",[]) if len(p)>=4 and p[0]==p[-1]],"area":closed,"ocean":f.get("type")=="ocean"})
     for f in osm.get("roads",[]):
         tags=f.get("tags") or {}
         roads.append({"kind":f.get("highway_type","road"),"nodes":f["nodes"],
@@ -172,6 +172,10 @@ def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,
         features.update(surfaces=extra_surface or mapped_surfaces(xml),profile="jining-showcase")
     else:
         features.update(surfaces=[*extra_surface,*mapped_surfaces(xml)],profile="regional-art")
+    from .elevation import load as load_elevation, sample as elevation_at
+    terrain=None if showcase_baseline else load_elevation(Path(entry["map_path"]),bounds)
+    if terrain:
+        features["elevation"]=terrain
     with tempfile.TemporaryDirectory(prefix="lifelog-tinyworlds-") as work:
         d=Path(work)
         inp=d/"job.json"
@@ -183,15 +187,29 @@ def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,
             out=json.loads((d/"scene.json").read_text(encoding="utf-8"))
             out["overture_ocean"]=ocean
             geo,rect=out["geo"],out["rect"]
+            terrain_meta=out.get("terrain")
+            ocean_at=None
+            if terrain_meta and ocean:
+                from shapely import Polygon, union_all, prepare
+                from shapely import contains_xy
+                ocean_at=union_all([Polygon(f["nodes"],f.get("holes",[]))
+                                    for f in osm.get("water",[]) if f.get("type")=="ocean"])
+                prepare(ocean_at)
             def project(pos):
                 x,y=_map_point(*pos,geo)
+                if terrain_meta:
+                    z=0 if ocean_at is not None and contains_xy(ocean_at,*pos) else max(0,elevation_at(terrain,*pos)-terrain_meta["datum"])
+                    y-=z*geo["kz"]
                 return x-rect["x0"],y-rect["y0"]
             ground=Image.frombytes("RGBA",(WIDTH,HEIGHT),(d/"ground.rgba").read_bytes())
             front=Image.frombytes("RGBA",(WIDTH,HEIGHT),(d/"front.rgba").read_bytes())
             # Tinyworlds uses ocean as the initial ground kind. A missing map
             # area must not depict water: crop the raster to verified coverage.
-            cover=Image.new("1",ground.size)
-            ImageDraw.Draw(cover).polygon([project(p) for p in ((w,s),(e,s),(e,n),(w,n))],fill=1)
+            if terrain_meta:
+                cover=ground.getchannel("A")
+            else:
+                cover=Image.new("1",ground.size)
+                ImageDraw.Draw(cover).polygon([project(p) for p in ((w,s),(e,s),(e,n),(w,n))],fill=1)
             backdrop=Image.new("RGBA",ground.size,"#25373a")
             inside=Image.new("RGBA",ground.size,"#25373a");inside.alpha_composite(ground)
             backdrop.paste(inside,mask=cover)

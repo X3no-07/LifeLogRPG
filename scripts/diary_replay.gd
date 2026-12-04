@@ -43,6 +43,7 @@ var height_layer: String
 var height_summary := ""
 var showcase_style := false
 var surface_profile := ""
+var has_terrain := false
 var overture_ocean := false
 var meters: int
 var back_button: Button
@@ -113,6 +114,7 @@ func _load_route() -> void:
         var missing:=int(height_counts.get("illustrative",0))+int(height_counts.get("default",0))
         height_summary="高度/层数标注 %d · 缺失 %d（示意）" % [tagged,missing]
     surface_profile=str(payload.get("surface_profile",""))
+    has_terrain=payload.get("terrain") is Dictionary
     overture_ocean=bool(payload.get("overture_ocean",false))
     showcase_style=surface_profile in ["jining-showcase","regional-esa","regional-osm"]
     meters=int(payload["meters"])
@@ -354,6 +356,7 @@ func _draw() -> void:
         var src:="OSM"
         if not building_release.is_empty(): src+=" · Overture"
         if not height_layer.is_empty(): src+=" · CNBH-10m"
+        if has_terrain: src+=" · 地形 Mapzen / AWS"
         if not height_summary.is_empty(): src+=" · "+height_summary
         draw_string(font,Vector2(45,105),src,HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("#aec2c5"))
         return
@@ -370,6 +373,7 @@ func _draw() -> void:
     elif surface_profile=="regional-osm":
         attribution += " · OSM 地表 · Tinyworlds" if overture_ocean else " · 仅 OSM 地表 · Tinyworlds"
     elif art_source.begins_with("tinyworlds-"): attribution += " · Tinyworlds 原画"
+    if has_terrain: attribution += " · 地形 Mapzen / AWS"
     if not height_summary.is_empty(): attribution += " · "+height_summary
     draw_string(font,Vector2(316,751),attribution,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#aec2c5"))
 
