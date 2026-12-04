@@ -1648,6 +1648,9 @@ func _route_fragment() -> String:
     for prefix in ["步行到","走到","骑车到","到","经过","从","去","，","。","\n"]:
         if tail.contains(prefix): tail=tail.get_slice(prefix,tail.count(prefix))
     tail=tail.strip_edges()
+    # The nearby-list helper is for unfinished place names, not diary activities.
+    var meal_note:=RegEx.create_from_string("^(?:(?:随后|然后|接着|后来|我|还|又)\\s*)*(?:吃了|喝了|尝了)")
+    if meal_note.search(tail)!=null: return ""
     return tail if tail.length() in range(1,31) else ""
 
 func _search_compact(value:String) -> String:
@@ -1771,7 +1774,7 @@ func _choose_local_stop(role:String,row:Dictionary) -> void:
     _sync_submit()
 
 func preselected_local_route() -> Array:
-    if not _local_generated.is_empty() and diary.text.strip_edges()==_local_generated and not _local_origin.is_empty() and not _local_end.is_empty():
+    if not _local_generated.is_empty() and diary.text.strip_edges().begins_with(_local_generated) and not _local_origin.is_empty() and not _local_end.is_empty():
         return [_local_origin,_local_end]
     return []
 

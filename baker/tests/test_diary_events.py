@@ -62,3 +62,60 @@ def test_named_dialogue_keeps_npc_name_without_adding_a_speaker_to_self():
     assert "speaker" not in third
     assert render_event(first, 2.0, 4.0)["speaker"] == "小周"
     assert render_event(third, 4.0, 6.0)["text"] == "好。"
+
+
+def test_food_note_does_not_turn_same_named_place_into_route_stop():
+    from baker.diary_events import route_text
+    from baker.route_review import PlaceIndex
+    diary='从太平顶步行到五四广场。吃了个馄饨'
+    index=PlaceIndex.__new__(PlaceIndex)
+    index.names={name:[(1,'node',i,(120.35+i*.01,36.06),'attraction')]
+                 for i,name in enumerate(('太平顶','五四广场','馄饨'),1)}
+    filtered=route_text(diary)
+    assert len(filtered)==len(diary)
+    assert filtered.startswith('从太平顶步行到五四广场。')
+    assert [r['name'] for r in index.preview(filtered)['stops']]==['太平顶','五四广场']
+    got=events_for_stops(diary,['太平顶','五四广场'])
+    assert len(got)==1 and got[0]['kind']=='activity' and got[0]['text']=='吃了个馄饨'
+    assert got[0]['stop']=='五四广场' and got[0]['stop_index']==1
+
+
+def test_food_notes_preserve_next_explicit_trip_without_punctuation():
+    from baker.diary_events import route_text
+    diary='从甲站到乙站，吃了碗面然后坐地铁到丙站。'
+    assert '吃了碗面' not in route_text(diary)
+    assert '然后坐地铁到丙站' in route_text(diary)
+    assert events_for_stops(diary,['甲站','乙站','丙站'])[0]['stop']=='乙站'
+
+
+def test_no_food_activity_in_dialogue_negation_or_before_stop():
+    diary='吃了个馄饨。从太平顶到五四广场，没有吃了这碗面。我说：“吃了就出发。”'
+    assert [e['kind'] for e in events_for_stops(diary,['太平顶','五四广场'])]==['speech']
+
+
+def test_activity_card_duration_is_not_reported_as_a_factual_stay():
+    diary='从太平顶到五四广场，喝了杯茶。'
+    e,=events_for_stops(diary,['太平顶','五四广场'])
+    wp=[dict(osm_node=i,m=i*100) for i in range(2)]
+    stops=[dict(route_node=i,arrival_m=i*100) for i in range(2)]
+    points,holds=map_timeline(wp,stops,[e],10)
+    assert [p for p,_ in points]==[0,1,1]
+    assert holds[0]['text']=='喝了杯茶' and 'seconds' not in holds[0] and holds[0]['t1']==10
+
+
+def test_launcher_preview_preserves_confirmed_local_endpoint_ids_after_note(tmp_path,monkeypatch):
+    from contextlib import nullcontext
+    from baker import launcher_worker,route_review
+    from baker.route_review import PlaceIndex, _choice
+    index=PlaceIndex.__new__(PlaceIndex)
+    a=(1,'node',1,(120.35,36.06),'attraction')
+    b=(1,'node',2,(120.36,36.06),'attraction')
+    other=(1,'node',3,(120.37,36.06),'attraction')
+    index.names={'太平顶':[a],'五四广场':[b,other]}
+    monkeypatch.setattr(launcher_worker,'_map_file',lambda req: tmp_path)
+    monkeypatch.setattr(route_review,'open_index',lambda path: nullcontext(index))
+    out=launcher_worker._review({'action':'preview','city':'青岛测试区',
+        'input':'从太平顶步行到五四广场。吃了个馄饨',
+        'suggested_stops':[_choice('太平顶',a),_choice('五四广场',b)]})
+    assert out['ambiguous']==[]
+    assert [s['osm'] for s in out['stops']]==['1','2']

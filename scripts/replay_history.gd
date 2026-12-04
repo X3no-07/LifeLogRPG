@@ -33,10 +33,10 @@ static func _valid_events(data: Dictionary,duration:float) -> bool:
     var events: Variant=data.get("events",[])
     if not events is Array or events.size()>128: return false
     for e in events:
-        if not e is Dictionary or e.get("kind") not in ["stay","speech"] or not _name(e.get("stop")): return false
+        if not e is Dictionary or e.get("kind") not in ["stay","speech","activity"] or not _name(e.get("stop")): return false
         if not _number(e.get("t0")) or not _number(e.get("t1")): return false
         if float(e["t0"])<0 or float(e["t1"])<=float(e["t0"]) or float(e["t1"])>duration+.001: return false
-        if e["kind"]=="speech" and (not e.get("text") is String or e["text"].length()>600): return false
+        if e["kind"] in ["speech","activity"] and (not e.get("text") is String or e["text"].length()>600): return false
         if e.has("room") and e["room"]!="wanda_lobby":return false
     return true
 

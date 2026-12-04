@@ -89,9 +89,9 @@ def _review(request):
     with open_index(map_path) as index:
         index.add_pins(pins)
         if action=="preview":
-            from .diary_events import mask_quotes
+            from .diary_events import route_text
             from .multimodal import annotate
-            diary_route=mask_quotes(raw.strip())
+            diary_route=route_text(raw.strip())
             diary_route,aliases=_bundled_place_aliases(diary_route,map_path,request["city"],pins)
             result=index.preview(diary_route)
             local=request.get("suggested_stops")
@@ -99,7 +99,7 @@ def _review(request):
                 from .route_review import _choice
                 selected=index.select(local)
                 expected=f"从{selected[0][0]}步行到{selected[1][0]}。"
-                if raw.strip()==expected:
+                if diary_route.rstrip(" \t\r\n。！？，；!?,;")==expected.rstrip("。"):
                     result["stops"]=[_choice(name,source) for name,source in selected]
                     result["ambiguous"]=[]
             if aliases:

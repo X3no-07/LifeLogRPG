@@ -1,4 +1,4 @@
-"""Turn only explicit diary stays and original quoted speech into replay holds."""
+"""Turn explicit diary stays, speech and activities into replay notes/holds."""
 import math
 import re
 from collections import Counter, defaultdict
@@ -7,6 +7,13 @@ QUOTES = re.compile(r'“([^”\r\n]+)”|‘([^’\r\n]+)’|「([^」\r\n]+)�
 SPEAK = re.compile(r"(?:说(?:道|了(?:一句|声)?)?|问(?:道|了(?:一句|声)?)?|回答(?:道)?|喊(?:道|了(?:一句|声)?)?|提醒(?:道)?|讲(?:道|了(?:一句|声)?)?|告诉(?:我|他|她|大家)?)\s*[，,:：]?\s*$")
 # Named NPCs require an explicit speaker marker or a short 小/老 name.
 NPC_SPEAKER = re.compile(r"(?:^|[。！？；，、]\s*)(?:【(?P<label>[^【】\s]{1,12})】|(?P<short>[小老][\u3400-\u9fff]{1,2}))\s*(?:说(?:道)?|问(?:道)?|回答(?:道)?|提醒(?:道)?)\s*[，,:：]?\s*$")
+# A narrowly recognized, affirmative diary activity is not a routing
+# command. Limit the match to its clause so a following real trip survives.
+MEAL = re.compile(
+    r"(?:(?<=^)|(?<=[。！？；;!?，,\n]))\s*(?:(?:随后|然后|接着|我|还|又|后来)\s*)*"
+    r"(?P<text>(?:吃了|喝了|尝了)[^。！？；;!?，,\n]{1,120}?)"
+    r"(?=\s*(?:[。！？；;!?，,\n]|$|(?:随后|然后|接着|接下来|后来|再)(?:去|到|从|步行|骑|坐|乘|开车|打车)))"
+)
 NUM = r"(?:[0-9]{1,4}(?:\.[0-9]{1,2})?|[零〇一二两三四五六七八九十百千]+)"
 UNIT = r"(?:个?小时|钟头|分钟|秒钟?|刻钟)"
 PART = rf"(?:{NUM}个半(?:小时|钟头)|半\s*{UNIT}|{NUM}\s*{UNIT}(?:半)?)"
@@ -19,6 +26,12 @@ MAX_EVENTS = 14
 def mask_quotes(text):
     # An utterance mentioning a place or the word "公交" is not a route instruction.
     return QUOTES.sub(lambda m: " "*len(m[0]), text)
+
+def route_text(text):
+    """Mask non-route diary clauses without changing route offsets or speech."""
+    masked=mask_quotes(text)
+    return MEAL.sub(lambda m:" "*len(m[0]),masked)
+
 
 def _numeric(s):
     if s=="半": return .5
@@ -68,7 +81,7 @@ def _anchors(masked,names):
 
 def events_for_stops(text,names):
     masked=mask_quotes(text)
-    anchors=_anchors(masked,names)
+    anchors=_anchors(route_text(text),names)
     found=[]
     hold=[]
     for m in DURATION.finditer(masked):
@@ -80,6 +93,13 @@ def events_for_stops(text,names):
         e={"kind":"stay","seconds":secs}
         if est:e["estimated"]=True
         hold.append((m.start(),e))
+    for m in MEAL.finditer(masked):
+        start,end=m.span("text")
+        note=text[start:end].strip()
+        if note:
+            # Playback reading-time budget, not a claimed meal duration.
+            hold.append((start,{"kind":"activity","text":note,
+                                "seconds":max(2.0,min(6.0,len(note)/5.0))}))
     prior_quote_end=0
     for m in QUOTES.finditer(text):
         prefix=masked[max(prior_quote_end,m.start()-35):m.start()].lstrip()
@@ -99,7 +119,7 @@ def events_for_stops(text,names):
         if prior is None:continue # no recognized stop to attach this event
         found.append({**e,"stop_index":prior[2],"stop":names[prior[2]]})
     if len(found)>MAX_EVENTS:
-        raise ValueError(f"单份日记最多回放 {MAX_EVENTS} 个停留或对话，请拆成几段")
+        raise ValueError(f"单份日记最多回放 {MAX_EVENTS} 个停留、记录或对话，请拆成几段")
     return found
 
 def event_min(event):
@@ -120,7 +140,7 @@ def apportion(duration,weights,minima):
 
 def render_event(event,t0,t1):
     e={k:event[k] for k in ("kind","stop","text","seconds","estimated","room","speaker") if k in event}
-    if event["kind"]=="speech": e.pop("seconds",None)
+    if event["kind"] in {"speech","activity"}: e.pop("seconds",None)
     e.update(t0=t0,t1=t1)
     return e
 
