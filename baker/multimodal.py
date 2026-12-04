@@ -1,6 +1,7 @@
 """Offline, segment-specific routing and replay staging. No timetable or live traffic."""
 import heapq
 import json
+import math
 import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -47,7 +48,11 @@ def _access(t, mode):
         if k in t: return t[k]
     return ""
 
-def road_graph(root, mode):
+def _in_bounds(p,bounds):
+    return not bounds or bounds[0]<=p[0]<=bounds[2] and bounds[1]<=p[1]<=bounds[3]
+
+
+def road_graph(root, mode, bounds=None):
     nodes={int(n.get("id")):(float(n.get("lon")),float(n.get("lat"))) for n in root.findall("node")}
     barrier=set()
     for e in root.findall("node"):
@@ -79,7 +84,11 @@ def road_graph(root, mode):
     graph=defaultdict(list)
     for w in root.findall("way"):
         t=tags(w); kind=t.get("highway"); ident=int(w.get("id"))
-        if ident in invalid_ways or t.get("area")=="yes" or _access(t,mode) in DENY: continue
+        access=_access(t,mode)
+        if ident in invalid_ways or t.get("area")=="yes" or access in DENY or (mode=="bicycling" and access=="dismount"):continue
+        conditional=(("bicycle","vehicle","access","oneway:bicycle","oneway") if mode=="bicycling" else
+                     ("motorcar","motor_vehicle","vehicle","access","oneway:motorcar","oneway:motor_vehicle","oneway"))
+        if any(t.get(k+":conditional") for k in conditional):continue
         if kind not in (BIKE if mode=="bicycling" else CAR):continue
         if mode=="bicycling" and kind in {"path","track"} and t.get("bicycle") not in OPEN: continue
         one=t.get("oneway:bicycle") if mode=="bicycling" else t.get("oneway:motorcar",t.get("oneway:motor_vehicle"))
@@ -90,48 +99,69 @@ def road_graph(root, mode):
         factor=1.0 if (mode=="driving" and kind not in {"service","living_street"} or mode=="bicycling" and kind=="cycleway") else 1.16
         for u,v in zip(ns,ns[1:]):
             if u==v or u not in nodes or v not in nodes or u in barrier or v in barrier:continue
+            if not _in_bounds(nodes[u],bounds) or not _in_bounds(nodes[v],bounds):continue
             n=meters(nodes[u],nodes[v])
             if not n:continue
             if one!="-1": graph[u].append((v,n,n*factor,ident))
             if one not in {"yes","1","true"}:graph[v].append((u,n,n*factor,ident))
     return nodes,graph,forbidden,only
 
-def road_path(root,mode,origin,end):
-    nodes,g,no,only=root
+def _vehicle_path(graph, starts, ends, *, connector_factor=None):
+    """Search legal (junction, incoming way) states with multiple approaches."""
+    nodes,g,no,only=graph
+    q=[]; costs={}; prev={}; origins={}; driven={}
+    for node,penalty in starts.items():
+        state=(node,0); item=(penalty,0)
+        costs[state]=item; origins[state]=node; driven[state]=0.0
+        heapq.heappush(q,(penalty,0,state))
+    best=None
+    while q:
+        dist,steps,key=heapq.heappop(q)
+        if costs.get(key)!=(dist,steps): continue
+        if best is not None and dist>best[0]: break
+        u,inway=key
+        if inway and u in ends and u!=origins[key]:
+            valid=connector_factor is None or (driven[key]>=15 and
+                driven[key]>=(starts[origins[key]]+ends[u])/connector_factor)
+            if valid:
+                candidate=(dist+ends[u],steps,key)
+                if best is None or candidate<best: best=candidate
+        disabled=no.get(key,()); enabled=only.get(key,())
+        for v,n,wgt,w in g.get(u,()):
+            if w in disabled or (enabled and w not in enabled):continue
+            nxt=(v,w); item=(dist+wgt,steps+1)
+            if item<costs.get(nxt,(math.inf,0)):
+                costs[nxt]=item; origins[nxt]=origins[key]; driven[nxt]=driven[key]+n
+                prev[nxt]=(key,n,w)
+                heapq.heappush(q,(*item,nxt))
+    if best is None: return None
+    _,_,key=best
+    out=[]
+    while key in prev:
+        prior,n,w=prev[key]
+        out.append((key[0],n,w)); key=prior
+    return [(key[0],0,0),*reversed(out)]
+
+
+def road_path(graph,mode,origin,end):
+    nodes,g,_,_=graph
     inbound={v for es in g.values() for v,*_ in es}
     def snap(hit,ids):
         name,(_,kind,i,loc,_)=hit
-        if kind=="road": ids=ids & {node for u,es in g.items() for v,_,_,w in es if w==i for node in (u,v)}
-        close=sorted((meters(nodes[v],loc),v) for v in ids)[:1]
-        if not close or close[0][0]>(85 if kind=="pin" else 150):
+        if kind=="road":
+            ids=ids & {node for u,es in g.items() for v,_,_,w in es if w==i for node in (u,v)}
+        close=sorted((meters(nodes[v],loc),v) for v in ids)
+        nearby={v:d*3 for d,v in close[:16] if d<=(85 if kind=="pin" else 150)}
+        if not nearby:
             raise ValueError(f"「{name}」附近没有可连接的{MODES[mode]}道路")
-        return close[0][1]
+        return nearby
     a,b=snap(origin,set(g)),snap(end,inbound)
-    if a==b: raise ValueError(f"两站落在同一个{MODES[mode]}路点")
-    state=(a,0)
-    q=[(0.0,0.0,state)]
-    costs={state:0.0}
-    prev={}
-    while q:
-        _,d,key=heapq.heappop(q)
-        if costs.get(key)!=d:continue
-        u,inway=key
-        if u==b:
-            out=[]
-            while key!=state:
-                prior,n,w=prev[key]
-                out.append((key[0],n,w));key=prior
-            return nodes,[(a,0,0),*reversed(out)]
-        forbid=no.get(key,()); required=only.get(key,())
-        for v,n,wgt,w in g.get(u,()):
-            if w in forbid or (required and w not in required):continue
-            nxt=(v,w)
-            nd=d+wgt
-            if nd<costs.get(nxt,float("inf")):
-                costs[nxt]=nd
-                prev[nxt]=(key,n,w)
-                heapq.heappush(q,(nd+meters(nodes[v],nodes[b]),nd,nxt))
+    direct=_vehicle_path(graph,{next(iter(a)):0},{next(iter(b)):0})
+    if direct: return nodes,direct
+    alternative=_vehicle_path(graph,a,b)
+    if alternative: return nodes,alternative
     raise ValueError(f"两站之间没有连通的{MODES[mode]}路线，未改用其他方式")
+
 
 def station_key(name):
     return re.sub(r"(?:地铁站|公交站点?|公交车站|站)$","",name.strip()).casefold()
@@ -196,45 +226,190 @@ def transit_leg(services,mode,origin,end):
 def _walk_leg(root,text,pair):
     return plan_diary(text,root,matched=pair)
 
-def _vehicle_leg(graph, mode, pair):
-    nodes,trip=road_path(graph,mode,*pair)
-    waypoints=[]
-    dist=0
+def _plan_from_trip(nodes, trip, names):
+    waypoints=[]; dist=0
     for n,d,w in trip:
         dist+=d
         waypoints.append(dict(osm_node=n,lon=nodes[n][0],lat=nodes[n][1],m=round(dist,3),osm_way=w))
-    if any(a['m']>=b['m'] for a,b in zip(waypoints,waypoints[1:])):
+    if len(waypoints)<2 or any(a['m']>=b['m'] for a,b in zip(waypoints,waypoints[1:])):
         raise ValueError("道路没有有效的连续距离")
-    return dict(stops=[dict(name=q[0],route_node=point["osm_node"],arrival_m=point["m"])
-        for q,point in zip(pair,(waypoints[0],waypoints[-1]))],waypoints=waypoints,total_m=round(dist))
+    return dict(stops=[dict(name=name,route_node=point["osm_node"],arrival_m=point["m"])
+        for name,point in zip(names,(waypoints[0],waypoints[-1]))],waypoints=waypoints,total_m=round(dist))
+
+
+def _transfer_graph(root,walking,mode):
+    # Keep only real pedestrian edges; constrained or uncertain access and
+    # one-way foot paths must not become shortcut connectors.
+    usable={}
+    for way in root.findall("way"):
+        t=tags(way); w=int(way.get("id"))
+        conditionals={k for k in t if k.endswith(":conditional")}
+        if conditionals.intersection(("access:conditional","foot:conditional","oneway:foot:conditional")):
+            continue
+        if mode=="bicycling" and (t.get("bicycle") in DENY or "bicycle:conditional" in conditionals
+                or t.get("highway")=="steps" and t.get("ramp:bicycle") not in OPEN):
+            continue
+        if t.get("foot") in DENY or (t.get("access") in DENY and t.get("foot") not in OPEN):
+            continue
+        one=t.get("oneway:foot","no")
+        if one in {"alternating","reversible"}: continue
+        refs=[int(e.get("ref")) for e in way.findall("nd")]
+        usable[w]=({(u,v) for u,v in zip(refs,refs[1:])} if one in {"yes","1","true"} else
+                   {(v,u) for u,v in zip(refs,refs[1:])} if one=="-1" else None)
+    blocked=set()
+    for n in root.findall("node"):
+        t=tags(n)
+        barrier=t.get("barrier")
+        if not barrier: continue
+        if (t.get("locked")=="yes" or t.get("foot") in DENY or t.get("foot:conditional") or
+                t.get("access:conditional") or
+                mode=="bicycling" and (t.get("bicycle") in DENY or t.get("bicycle:conditional") or
+                barrier in {"stile","turnstile","kissing_gate"} and t.get("bicycle") not in OPEN)):
+            blocked.add(int(n.get("id")))
+    result=defaultdict(dict);reverse=defaultdict(dict)
+    for u,edges in walking.items():
+        if u in blocked:continue
+        for v,(_,dist,w) in edges.items():
+            if v in blocked or w not in usable or (usable[w] is not None and (u,v) not in usable[w]):continue
+            result[u][v]=(dist,w);reverse[v][u]=(dist,w)
+    return result,reverse
+
+
+def _walk_anchor(root,nodes,walking,hit,vehicle,road_nodes):
+    name,(_,kind,i,loc,_)=hit
+    ids=set(walking)
+    if kind=="road":
+        ids=road_nodes.get(i,set())
+    if kind=="node" and i in nodes and meters(nodes[i],loc)<2:
+        # An actual named road/access node is a better anchor than its neighbor
+        # on the far side of a barrier. Do not snap inaccessible network nodes.
+        if i in ids or i in vehicle:return i
+        vehicle_node=root.find(f"node[@id='{i}']")
+        if vehicle_node is not None:
+            t=tags(vehicle_node)
+            if t.get("foot") in DENY or t.get("access") in DENY and t.get("foot") not in OPEN:
+                raise ValueError(f"「{name}」没有可通行的入口")
+    ids=ids if kind=="road" else ids | vehicle
+    if not ids: raise ValueError(f"「{name}」附近没有可连接的道路")
+    nearest=min(ids,key=lambda n:(meters(nodes[n],loc),n))
+    if meters(nodes[nearest],loc)>(85 if kind=="pin" else 150):
+        raise ValueError(f"「{name}」离可通行路网太远，请核对地点入口或扩大地图范围")
+    return nearest
+
+
+def _walk_reach(graph,origin,limit):
+    dist={origin:0.0}; prev={}; q=[(0.0,origin)]
+    while q:
+        d,u=heapq.heappop(q)
+        if d!=dist[u]:continue
+        for v,(step,w) in graph.get(u,{}).items():
+            nd=d+step
+            if nd<=limit and nd<dist.get(v,math.inf):
+                dist[v]=nd;prev[v]=(u,step,w);heapq.heappush(q,(nd,v))
+    return dist,prev
+
+
+def _end_connector(prev,anchor,approach,reverse=False):
+    chain=[]; n=approach
+    while n!=anchor:
+        u,d,w=prev[n]
+        chain.append((n,d,w));n=u
+    if not reverse:return [(anchor,0,0),*reversed(chain)]
+    return [(approach,0,0),*((chain[i+1][0] if i+1<len(chain) else anchor,d,w)
+                            for i,(_,d,w) in enumerate(chain))]
+
+
+def _vehicle_stages(root,graph,walking,mode,pair):
+    nodes,g,_,_=graph
+    vehicle=set(g)|{v for es in g.values() for v,*_ in es}
+    road_nodes=defaultdict(set)
+    wanted={p[1][2] for p in pair if p[1][1]=="road"}
+    if wanted:
+        for u,edges in walking.items():
+            for v,(_,_,w) in edges.items():
+                if w in wanted:road_nodes[w].update((u,v))
+        for u,edges in g.items():
+            for v,_,_,w in edges:
+                if w in wanted:road_nodes[w].update((u,v))
+    a,b=(_walk_anchor(root,nodes,walking,p,vehicle,road_nodes) for p in pair)
+    if a==b:raise ValueError("起终点对应同一个道路入口，请重新选择不同点位")
+    direct=_vehicle_path(graph,{a:0},{b:0})
+    if direct:
+        return [(mode,_plan_from_trip(nodes,direct,[p[0] for p in pair]))]
+    forward,backward=_transfer_graph(root,walking,mode)
+    cap=150 if mode=="bicycling" else 240
+    departures,prefix=_walk_reach(forward,a,cap)
+    arrivals,suffix=_walk_reach(backward,b,cap)
+    # Costs are weighted vehicle metres, approximating total travel time.
+    factor=VELOCITY[mode]/VELOCITY["walking"]
+    transfer=vehicle
+    if mode=="driving":
+        # Don't place a walking transfer directly on a motorway or its ramp.
+        safe_ways={int(w.get("id")) for w in root.findall("way")
+                   if tags(w).get("highway") not in {"motorway","motorway_link","trunk","trunk_link"}}
+        transfer={q for u,edges in g.items() for v,_,_,w in edges if w in safe_ways for q in (u,v)}
+    start_choices={i:d*factor for i,d in departures.items() if i in g and (i==a or i in transfer)}
+    end_choices={i:d*factor for i,d in arrivals.items() if i in vehicle and (i==b or i in transfer)}
+    chain=_vehicle_path(graph,start_choices,end_choices,connector_factor=factor)
+    if not chain:
+        raise ValueError(f"找不到能到达目的地的{MODES[mode]}道路与可用的短途接驳。请扩大地图范围或改选出行方式")
+    leave,arrive=chain[0][0],chain[-1][0]
+    note="推行接驳" if mode=="bicycling" else "步行接驳"
+    begin=pair[0][0]; end=pair[1][0]
+    stages=[]
+    if leave!=a:
+        mark="骑行起点（推行接驳）" if mode=="bicycling" else f"上车点（{note}）"
+        stages.append(("walking",_plan_from_trip(nodes,_end_connector(prefix,a,leave),[begin,mark])))
+        begin=mark
+    arrive_mark=("骑行终点（推行接驳）" if mode=="bicycling" else f"下车点（{note}）") if arrive!=b else end
+    stages.append((mode,_plan_from_trip(nodes,chain,[begin,arrive_mark])))
+    if arrive!=b:
+        stages.append(("walking",_plan_from_trip(nodes,_end_connector(suffix,b,arrive,True),[arrive_mark,end])))
+    return stages
+
 
 VELOCITY={"walking":1.25,"bicycling":4.0,"driving":9.0,"bus":6.0,"subway":12.0,"train":20.0}
 
-def plan_legs(root,text,hits,modes,extra=()):
+def plan_legs(root,text,hits,modes,extra=(),*,bounds=None):
     if len(modes)!=len(hits)-1 or not all(isinstance(m,str) and m in MODES for m in modes):
         raise ValueError("请在确认路线里选好每段出行方式；一段有两种方式时，请在换乘处插入一站")
     services=None
-    graphs={}
-    legs=[]
+    graphs={}; walking=None; legs=[]
     for i,mode in enumerate(modes):
         pair=hits[i:i+2]
         try:
             if mode in ("bus","subway","train"):
                 if services is None: services=extract_services(root)+list(extra)
                 leg=transit_leg(services,mode,*pair)
+                leg.update(mode=mode,start=pair[0][0],end=pair[1][0],original_leg=i)
+                legs.append(leg)
+                continue
+            if mode=="walking":
+                stages=[(mode,_walk_leg(root,text,pair))]
             else:
-                if mode=="walking":
-                    plan=_walk_leg(root,text,pair)
-                else:
-                    if mode not in graphs: graphs[mode]=road_graph(root,mode)
-                    plan=_vehicle_leg(graphs[mode],mode,pair)
-                leg=dict(kind="map",meters=plan['total_m'],timing_distance=plan["waypoints"][-1]["m"],plan=plan)
-                leg["buffer"]=mode=="driving" and leg["timing_distance"]>2000
-            leg.update(mode=mode,start=pair[0][0],end=pair[1][0])
-            legs.append(leg)
+                if mode not in graphs: graphs[mode]=road_graph(root,mode,bounds)
+                if walking is None:
+                    coords,walking,_=parse_osm(root)
+                    if bounds:
+                        inside={n for n,p in coords.items() if _in_bounds(p,bounds)}
+                        # APIs can include dependencies just outside the downloaded
+                        # box, but a reroute must be drawable inside the map.
+                        walking={n:{v:e for v,e in edges.items() if v in inside}
+                                 for n,edges in walking.items() if n in inside}
+                        walking={n:edges for n,edges in walking.items() if edges}
+                stages=_vehicle_stages(root,graphs[mode],walking,mode,pair)
+            for actual,plan in stages:
+                distance=plan["waypoints"][-1]["m"]
+                leg=dict(kind="map",meters=plan['total_m'],timing_distance=distance,plan=plan,
+                         buffer=actual=="driving" and distance>2000,mode=actual,
+                         start=plan["stops"][0]["name"],end=plan["stops"][-1]["name"],original_leg=i)
+                if actual=="walking" and mode!="walking":
+                    leg["connection"]="推行接驳" if mode=="bicycling" else "步行接驳"
+                legs.append(leg)
         except ValueError as e:
             raise ValueError(f"第 {i+1} 段（{pair[0][0]} → {pair[1][0]} · {MODES[mode]}）：{e}") from e
     return legs
+
 
 def _staged_events(legs,hits,events):
     """Attach holds at the stop, not on a moving transit cutscene."""
@@ -243,15 +418,18 @@ def _staged_events(legs,hits,events):
         by_stop[e["stop_index"]].append(e)
     standing={}
     for i,es in sorted(by_stop.items()):
-        if i and legs[i-1]["kind"]=="map":
-            legs[i-1].setdefault("events",[]).extend({**e,"stop_index":1} for e in es)
-        elif i<len(legs) and legs[i]["kind"]=="map":
-            legs[i].setdefault("events",[]).extend({**e,"stop_index":0} for e in es)
+        prior=[idx for idx,leg in enumerate(legs) if leg.get("original_leg",idx)==i-1]
+        following=[idx for idx,leg in enumerate(legs) if leg.get("original_leg",idx)==i]
+        if prior and legs[prior[-1]]["kind"]=="map":
+            legs[prior[-1]].setdefault("events",[]).extend({**e,"stop_index":1} for e in es)
+        elif following and legs[following[0]]["kind"]=="map":
+            legs[following[0]].setdefault("events",[]).extend({**e,"stop_index":0} for e in es)
         else:
             name,(_,_,node,(lon,lat),_)=hits[i]
             pose=dict(osm_node=node,lon=lon,lat=lat,m=0.0)
             stop=dict(name=name,route_node=node,arrival_m=0.0)
-            standing[i]=dict(kind="map",mode="walking",hold=True,buffer=False,meters=0,start=name,end=name,
+            boundary=following[0] if following else len(legs)
+            standing[boundary]=dict(kind="map",mode="walking",hold=True,buffer=False,meters=0,start=name,end=name,
                 timing_distance=0.0,plan=dict(stops=[stop],waypoints=[pose],total_m=0),events=[{**e,"stop_index":0} for e in es])
     result=[]
     for i in range(len(legs)+1):
@@ -290,7 +468,7 @@ def bake(text,hits,modes,city,cached,output,duration,progress, *, downloaded_reg
     rail=cached.with_name("shanghai-transit.json")
     if city=="上海" and rail.is_file():
         extra=json.loads(rail.read_text(encoding="utf-8"))
-    legs=plan_legs(root,text,hits,modes,extra)
+    legs=plan_legs(root,text,hits,modes,extra,bounds=downloaded_region.get("bbox") if downloaded_region else None)
     from .diary_events import events_for_stops
     events=events_for_stops(text,[h[0] for h in hits])
     if events: legs=_staged_events(legs,hits,events)
@@ -305,7 +483,7 @@ def bake(text,hits,modes,city,cached,output,duration,progress, *, downloaded_reg
     global_events=[]
     for i,(a,dur) in enumerate(zip(legs,durations)):
         end=duration if i==len(legs)-1 else t+dur
-        leg={k:v for k,v in a.items() if k not in {"plan","timing_distance","events"}}
+        leg={k:v for k,v in a.items() if k not in {"plan","timing_distance","events","original_leg"}}
         leg.update(t0=t,t1=end)
         if a['kind']=="map":
             out=o/str(i)

@@ -58,7 +58,10 @@ func _present() -> void:
             map_replay.replay_path=replay_path.get_base_dir().path_join(leg["scene"])
             map_replay.external_clock=true
             map_replay.travel_mode=str(leg["mode"])
-            map_replay.stage_caption="%d/%d · %s" % [i+1,legs.size(),("到站停留" if leg.get("hold",false) else ("道路走廊" if leg.get("buffer",false) else "路线回放"))]
+            var stage_label:=str(leg.get("connection",""))
+            if stage_label.is_empty():
+                stage_label="到站停留" if leg.get("hold",false) else ("道路走廊" if leg.get("buffer",false) else "路线回放")
+            map_replay.stage_caption="%d/%d · %s" % [i+1,legs.size(),stage_label]
             map_replay.local_camera=local_camera
             add_child(map_replay)
     if is_instance_valid(map_replay):
