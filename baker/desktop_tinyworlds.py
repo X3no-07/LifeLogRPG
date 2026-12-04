@@ -115,28 +115,11 @@ def local_features(osm, xml=None, *, infer_missing_heights=False):
     return {"green":green,"water":water,"roads":roads,"buildings":buildings,"trees":trees,"piers":piers}
 
 
-def _clip_band(base,front,pts,scale,radius):
-    mask=Image.new("1",base.size)
-    d=ImageDraw.Draw(mask)
-    r=max(2,radius*scale*math.sqrt(2))
-    ry=r*.5
-    for a,b in zip(pts,pts[1:]):
-        dx,dy=b[0]-a[0],(b[1]-a[1])*2
-        l=math.hypot(dx,dy)
-        if l>0:
-            ox,oy=-dy*r/l,dx*ry/l
-            d.polygon([(a[0]+ox,a[1]+oy),(b[0]+ox,b[1]+oy),(b[0]-ox,b[1]-oy),(a[0]-ox,a[1]-oy)],fill=1)
-    for x,y in pts:d.ellipse((x-r,y-ry,x+r,y+ry),fill=1)
-    bg=Image.new("RGBA",base.size,"#24373a");bg.paste(base,mask=mask)
-    fg=Image.new("RGBA",front.size);fg.paste(front,mask=mask)
-    return bg,fg
-
-
-def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,showcase_baseline=False):
+def make_frame(route,osm,entry,*,return_meta=False,use_prepared=True,showcase_baseline=False):
     from .modes.zero_key_text import _read_osm
     from .regional_showcase import has_satellite_layer, load_surface, prepared_frame
     from .regional_surfaces import mapped_surfaces
-    if use_prepared and not buffer_m and not return_meta:
+    if use_prepared and not return_meta:
         cached = prepared_frame(route, entry)
         if cached is not None:
             return cached
@@ -222,7 +205,6 @@ def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,
             inside=Image.new("RGBA",ground.size,"#25373a");inside.alpha_composite(ground)
             backdrop.paste(inside,mask=cover)
             overlay=Image.new("RGBA",front.size);overlay.paste(front,mask=cover);front=overlay
-            if buffer_m:backdrop,front=_clip_band(backdrop,front,list(map(project,route)),geo["k"],buffer_m)
             frame=Frame(backdrop,front,project,geo["kz"])
             return (frame,out) if return_meta else frame
         except subprocess.TimeoutExpired:

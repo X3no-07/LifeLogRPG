@@ -442,7 +442,7 @@ def plan_legs(root,text,hits,modes,extra=(),*,bounds=None):
             for actual,plan in stages:
                 distance=plan["waypoints"][-1]["m"]
                 leg=dict(kind="map",meters=plan['total_m'],timing_distance=distance,plan=plan,
-                         buffer=actual=="driving" and distance>2000,mode=actual,
+                         mode=actual,
                          start=plan["stops"][0]["name"],end=plan["stops"][-1]["name"],original_leg=i)
                 if actual=="walking" and mode!="walking":
                     leg["connection"]=plan["connection"]
@@ -470,7 +470,7 @@ def _staged_events(legs,hits,events):
             pose=dict(osm_node=node,lon=lon,lat=lat,m=0.0)
             stop=dict(name=name,route_node=node,arrival_m=0.0)
             boundary=following[0] if following else len(legs)
-            standing[boundary]=dict(kind="map",mode="walking",hold=True,buffer=False,meters=0,start=name,end=name,
+            standing[boundary]=dict(kind="map",mode="walking",hold=True,meters=0,start=name,end=name,
                 timing_distance=0.0,plan=dict(stops=[stop],waypoints=[pose],total_m=0),events=[{**e,"stop_index":0} for e in es])
     result=[]
     for i in range(len(legs)+1):
@@ -538,7 +538,7 @@ def bake(text,hits,modes,city,cached,output,duration,progress, *, downloaded_reg
             p=out/'iso.json'
             leg["scene"]=str(i)+"/iso.json"
             render(a['plan'],scene,end-t,city,p,building_release=release,
-                buffer_m=50 if a['buffer'] else 0,events=a.get("events",()),locked_events=True, downloaded_region=downloaded_region,require_tinyworlds=require_tinyworlds)
+                events=a.get("events",()),locked_events=True, downloaded_region=downloaded_region,require_tinyworlds=require_tinyworlds)
             if a.get("events"):
                 for e in json.loads(p.read_text(encoding="utf-8"))["events"]:
                     global_events.append({**e,"t0":e["t0"]+t,"t1":e["t1"]+t})

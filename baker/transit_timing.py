@@ -10,7 +10,7 @@ def _is_loading(stage):
 def _pose(hit):
     name, (_, _, osm, (lon, lat), _) = hit
     return {
-        "kind": "map", "mode": "walking", "hold": True, "buffer": False,
+        "kind": "map", "mode": "walking", "hold": True,
         "meters": 0, "start": name, "end": name, "timing_distance": 1.0,
         "plan": {
             "stops": [{"name": name, "route_node": osm, "arrival_m": 0.0}],

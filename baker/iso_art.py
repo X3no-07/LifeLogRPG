@@ -5,18 +5,18 @@ from baker.building_art import art
 from baker.building_style import archetype
 
 W,H=800,489
-def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(),locked_events=False,downloaded_region=None,require_tinyworlds=False):
+def render(plan,osm,duration,city,path,*,building_release="",events=(),locked_events=False,downloaded_region=None,require_tinyworlds=False):
     route=[(p["lon"],p["lat"]) for p in plan["waypoints"]]
     if downloaded_region:
         from .desktop_tinyworlds import make_frame
         from .regional_showcase import prepared_frame, has_satellite_layer
-        frame=None if buffer_m else prepared_frame(route,downloaded_region)
+        frame=prepared_frame(route,downloaded_region)
         prepared=frame is not None
         height_counts=None
         overture_ocean=False
         terrain_meta=None
         if not prepared:
-            frame, meta = make_frame(route,osm,downloaded_region,buffer_m,use_prepared=False,return_meta=True)
+            frame, meta = make_frame(route,osm,downloaded_region,use_prepared=False,return_meta=True)
             height_counts=meta.get("height_counts")
             overture_ocean=bool(meta.get("overture_ocean"))
             terrain_meta=meta.get("terrain")
@@ -27,17 +27,16 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
             building_release,events,locked_events,art_source=source,
             vertical_pixels_per_metre=frame.vertical_pixels_per_metre,surface_profile=surface_profile,
             height_counts=height_counts,overture_ocean=overture_ocean,terrain=terrain_meta)
-    if not buffer_m:
-        from .westlake_art import open_frame, open_region_frame
-        frame = open_frame(route) if city == "杭州" else None
-        source = "tinyworlds-westlake-original"
-        if not frame:
-            frame = open_region_frame(route)
-            source = "tinyworlds-regional-original"
-        if frame:
-            return _write_map(plan, osm, duration, city, path, route, frame.project,
-                frame.ground, frame.foreground, building_release, events, locked_events,
-                art_source=source, vertical_pixels_per_metre=frame.vertical_pixels_per_metre)
+    from .westlake_art import open_frame, open_region_frame
+    frame = open_frame(route) if city == "杭州" else None
+    source = "tinyworlds-westlake-original"
+    if not frame:
+        frame = open_region_frame(route)
+        source = "tinyworlds-regional-original"
+    if frame:
+        return _write_map(plan, osm, duration, city, path, route, frame.project,
+            frame.ground, frame.foreground, building_release, events, locked_events,
+            art_source=source, vertical_pixels_per_metre=frame.vertical_pixels_per_metre)
     if require_tinyworlds:
         raise ValueError("这条路线没有可用的 Tinyworlds 地图。请下载路线所在地区，选中标有「已下载」的地图，再重新确认路线。")
     lon,lat=route[0]
@@ -141,23 +140,6 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
             continue
         _,pts,tall,seed,kind=thing
         art(fd,pts,tall,seed,kind)
-    if buffer_m:
-        # Clip the finished map layers to a 50 m ground-plane corridor.
-        # Project in the same rotated space; y is foreshortened by .61.
-        mask=Image.new("1",(W,H)); md=ImageDraw.Draw(mask)
-        r=max(2,round(buffer_m*scale))
-        sy=max(2,round(r*.61))
-        for u,v in zip(route,route[1:]):
-            a0,b0=project(u); a1,b1=project(v)
-            dx,dy=a1-a0,(b1-b0)/.61
-            norm=math.hypot(dx,dy)
-            if norm>0:
-                ox,oy=round(-dy*r/norm),round(dx*r*.61/norm)
-                md.polygon([(a0+ox,b0+oy),(a1+ox,b1+oy),(a1-ox,b1-oy),(a0-ox,b0-oy)],fill=1)
-            md.ellipse((a0-r,b0-sy,a0+r,b0+sy),fill=1)
-            md.ellipse((a1-r,b1-sy,a1+r,b1+sy),fill=1)
-        bg=Image.new("RGB",(W,H),"#24373a"); bg.paste(base,mask=mask); base=bg
-        fg=Image.new("RGBA",(W,H)); fg.paste(front,mask=mask); front=fg
     return _write_map(plan, osm, duration, city, path, route, project, base, front,
         building_release, events, locked_events, vertical_pixels_per_metre=(4.0/3.0)*max(.34,scale))
 

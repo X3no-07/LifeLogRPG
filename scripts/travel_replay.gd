@@ -65,7 +65,7 @@ func _present() -> void:
             map_replay.travel_mode=str(leg["mode"])
             var stage_label:=str(leg.get("connection",""))
             if stage_label.is_empty():
-                stage_label="到站停留" if leg.get("hold",false) else ("道路走廊" if leg.get("buffer",false) else "路线回放")
+                stage_label="到站停留" if leg.get("hold",false) else "路线回放"
             map_replay.stage_caption="%d/%d · %s" % [i+1,legs.size(),stage_label]
             map_replay.local_camera=local_camera
             add_child(map_replay)
