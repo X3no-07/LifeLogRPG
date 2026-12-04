@@ -1743,6 +1743,12 @@ var _region_search_button: Button
 var _region_candidate_list: ItemList
 var _region_use_button: Button
 var _region_preview_link: Button
+var _region_range_bar: HBoxContainer
+var _range_popup: AcceptDialog
+var _range_canvas: Control
+var _range_status: Label
+var _range_coordinates: Label
+var _range_radius_control: SpinBox
 var _region_selection: Label
 var _region_manual: VBoxContainer
 var _region_candidates: Array = []
@@ -1770,6 +1776,7 @@ func _build_place_search(parent: VBoxContainer) -> void:
         _region_use_button.hide()
         _region_preview_link.hide()
         _region_selection.text=""
+        _sync_region_range()
         _set_region_download_disabled(not _region_manual.visible))
     search.add_child(_region_search_query)
     _region_search_button=_button("搜索",true)
@@ -1792,16 +1799,15 @@ func _build_place_search(parent: VBoxContainer) -> void:
     _region_use_button.hide()
     _region_use_button.pressed.connect(func(): _use_region_candidate(_selected(_region_candidate_list)))
     choose_row.add_child(_region_use_button)
-    _region_preview_link=_button("地图预览 ↗")
-    _region_preview_link.tooltip_text="在浏览器查看这个候选位置（OpenStreetMap）"
+    _region_preview_link=_button("预览候选范围")
+    _region_preview_link.tooltip_text="查看候选地点的附近半径和实际下载边界"
     _region_preview_link.hide()
     _region_preview_link.pressed.connect(func():
         var i:=_selected(_region_candidate_list)
         if i>=0 and i<_region_candidates.size():
-            var row:Dictionary=_region_candidates[i]
-            var x:=float(row["pin_lon"])
-            var y:=float(row["pin_lat"])
-            OS.shell_open("https://www.openstreetmap.org/?mlat=%.6f&mlon=%.6f#map=16/%.6f/%.6f"%[y,x,y,x]))
+            if _region_focus.is_empty() or _region_candidates[i].get("osm_id")!=_region_focus.get("osm_id") or _region_candidates[i].get("osm_type")!=_region_focus.get("osm_type"):
+                _use_region_candidate(i)
+            _open_range_preview())
     choose_row.add_child(_region_preview_link)
     _region_selection=_label("",14,MUTED)
     _region_selection.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
@@ -1823,6 +1829,7 @@ func _submit_region_search() -> void:
     _regions_name.clear()
     _regions_lon.clear()
     _regions_lat.clear()
+    _sync_region_range()
     _set_region_download_disabled(true)
     region_search_requested.emit(query)
 
@@ -1853,7 +1860,8 @@ func _use_region_candidate(i:int) -> void:
     _regions_lon.text=str(row["lon"])
     _regions_lat.text=str(row["lat"])
     _regions_radius.value=float(row["radius"])
-    _regions_radius.get_line_edit().text="%.1f"%_regions_radius.value
+    _regions_radius.get_line_edit().text="%.1f" % _regions_radius.value
+    _sync_region_range()
     _set_region_download_disabled(false)
     _region_selection.text="已选 %s · %s" % [row.get("name",""),row.get("district","")]
     var detail:="按选中地点的地图边界自动定范围。" if row.get("extent")!=null else "地点没有边界，使用 1 公里。"
@@ -1909,6 +1917,20 @@ func _build_region_downloader() -> void:
     privacy.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(privacy)
     _build_place_search(v)
+    _region_range_bar=HBoxContainer.new()
+    _region_range_bar.add_theme_constant_override("separation",8)
+    _region_range_bar.add_child(_label("附近范围（公里）",15,WHITE))
+    _regions_radius=_radius_input()
+    _regions_radius.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    _regions_radius.value_changed.connect(func(value:float):
+        _regions_radius.get_line_edit().text="%.1f" % value
+        _sync_range_dialog())
+    _region_range_bar.add_child(_regions_radius)
+    var range_preview_button:=_button("预览范围")
+    range_preview_button.pressed.connect(_open_range_preview)
+    _region_range_bar.add_child(range_preview_button)
+    v.add_child(_region_range_bar)
+    _region_range_bar.hide()
     var advanced:=_button("高级选项 · 手填坐标")
     advanced.toggle_mode=true
     v.add_child(advanced)
@@ -1917,8 +1939,8 @@ func _build_region_downloader() -> void:
     _region_manual.hide()
     advanced.toggled.connect(func(enabled:bool):
         _region_manual.visible=enabled
-        if not busy: _set_region_download_disabled(not enabled and _region_focus.is_empty())
-        pass)
+        _sync_region_range()
+        if not busy: _set_region_download_disabled(not enabled and _region_focus.is_empty()))
     if not _no_presets:
         var quick:=OptionButton.new()
         quick.add_item("选择公开景点示例 / 自填坐标")
@@ -1928,7 +1950,8 @@ func _build_region_downloader() -> void:
                 _region_focus={}
                 _regions_name.text=REGION_PRESETS[i-1][0]
                 _regions_lon.text=str(REGION_PRESETS[i-1][1])
-                _regions_lat.text=str(REGION_PRESETS[i-1][2]))
+                _regions_lat.text=str(REGION_PRESETS[i-1][2])
+                _sync_region_range())
         _region_manual.add_child(quick)
     _regions_name=LineEdit.new()
     _regions_name.placeholder_text="给这片地图起个名字" if _no_presets else "本地名称，例如 南京夫子庙"
@@ -1944,15 +1967,8 @@ func _build_region_downloader() -> void:
     _regions_lat.size_flags_horizontal=Control.SIZE_EXPAND_FILL
     _regions_lat.placeholder_text="WGS84 纬度"
     coords.add_child(_regions_lat)
-    var r:=HBoxContainer.new()
-    r.add_child(_label("下载半径（公里）",15,WHITE))
-    _regions_radius=SpinBox.new()
-    _regions_radius.min_value=.6
-    _regions_radius.max_value=2
-    _regions_radius.step=.1
-    _regions_radius.value=1
-    r.add_child(_regions_radius)
-    _region_manual.add_child(r)
+    _regions_lon.text_changed.connect(func(_value:String): _sync_region_range())
+    _regions_lat.text_changed.connect(func(_value:String): _sync_region_range())
     var source:=_label("数据：© OpenStreetMap contributors / ODbL，按当前地图标注。",13,MUTED)
     source.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(source)
@@ -1961,6 +1977,89 @@ func _build_region_downloader() -> void:
     v.add_child(_regions_status)
     _regions_popup.canceled.connect(func():
         if busy: cancel_requested.emit())
+
+func _radius_input() -> SpinBox:
+    var field:=SpinBox.new()
+    field.min_value=.6
+    field.max_value=2
+    field.step=.1
+    field.value=1
+    return field
+
+
+func _range_center() -> Variant:
+    var x:=_regions_lon.text.strip_edges()
+    var y:=_regions_lat.text.strip_edges()
+    if not x.is_valid_float() or not y.is_valid_float(): return null
+    if not (73.0<=x.to_float() and x.to_float()<=135.1 and 17.5<=y.to_float() and y.to_float()<=54.0): return null
+    # Array keeps double-precision values until the visual projection.
+    return [x.to_float(),y.to_float()]
+
+
+func _sync_region_range() -> void:
+    if is_instance_valid(_region_range_bar):
+        _region_range_bar.visible=_range_center()!=null or _region_manual.visible
+    _sync_range_dialog()
+
+
+func _sync_range_dialog() -> void:
+    if not is_instance_valid(_range_popup) or not _range_popup.visible: return
+    var c: Variant=_range_center()
+    if c==null:
+        _range_popup.hide()
+        return
+    _range_radius_control.set_value_no_signal(_regions_radius.value)
+    _range_radius_control.get_line_edit().text="%.1f" % _regions_radius.value
+    _range_coordinates.text="中心 %.6f°, %.6f°    ·    半径 %.1f 公里" % [c[0],c[1],_regions_radius.value]
+    _range_canvas.set_range(c[0],c[1],_regions_radius.value)
+
+
+func _open_range_preview() -> void:
+    if busy: return
+    var c: Variant=_range_center()
+    if c==null:
+        region_job_message("请先搜索并选中地区，或手填有效经纬度。",true)
+        return
+    _regions_radius.apply()
+    if not is_instance_valid(_range_popup):
+        _range_popup=AcceptDialog.new()
+        _range_popup.title="预览下载范围"
+        _range_popup.min_size=Vector2i(590,452)
+        _range_popup.ok_button_text="返回地图下载"
+        _regions_popup.add_child(_range_popup)
+        var content:=VBoxContainer.new()
+        content.add_theme_constant_override("separation",6)
+        _range_popup.add_child(content)
+        var top:=HBoxContainer.new()
+        content.add_child(top)
+        _range_coordinates=_label("",14,WHITE)
+        _range_coordinates.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        top.add_child(_range_coordinates)
+        _range_radius_control=_radius_input()
+        _range_radius_control.value_changed.connect(func(value:float): _regions_radius.value=value)
+        top.add_child(_range_radius_control)
+        var legend:=HBoxContainer.new()
+        content.add_child(legend)
+        legend.add_child(_label("●  青色圆：附近半径",13,Color("#57eadd")))
+        legend.add_child(_label("□  黄色框：实际下载范围（含四角）",13,Color("#ffd997")))
+        _range_canvas=preload("res://scripts/download_range_preview.gd").new()
+        _range_canvas.size_flags_vertical=Control.SIZE_EXPAND_FILL
+        content.add_child(_range_canvas)
+        var footer:=HBoxContainer.new()
+        content.add_child(footer)
+        _range_status=_label("",13,MUTED)
+        _range_status.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        footer.add_child(_range_status)
+        var attribution:=LinkButton.new()
+        attribution.text="OpenStreetMap 版权与许可 ↗"
+        attribution.pressed.connect(func(): OS.shell_open("https://www.openstreetmap.org/copyright"))
+        footer.add_child(attribution)
+        _range_canvas.status_changed.connect(func(note:String): _range_status.text=note)
+        _range_popup.visibility_changed.connect(func(): _range_canvas.set_active(_range_popup.visible))
+    _range_status.text="正在加载预览底图…"
+    _range_popup.popup_centered(Vector2i(620,462))
+    _sync_range_dialog()
+
 
 func _open_region_downloader() -> void:
     if busy:return
@@ -1976,7 +2075,7 @@ func _submit_region_download() -> void:
     if not x.is_valid_float() or not y.is_valid_float() or _regions_name.text.strip_edges().length()<2:
         region_job_message("请填地区名和有效的 WGS84 经度、纬度。",true)
         return
-    if _region_manual.visible: _regions_radius.apply()
+    _regions_radius.apply()
     _set_region_download_disabled(true)
     regional_download_requested.emit({"area_name":_regions_name.text,"lon":x.to_float(),"lat":y.to_float(),"radius":_regions_radius.value,"prefer_direct_osm":_no_presets,"place_focus":_region_focus})
 
