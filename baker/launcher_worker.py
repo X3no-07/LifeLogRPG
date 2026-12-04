@@ -109,6 +109,38 @@ def _review(request):
         return {"candidates":index.search(raw.strip())}
 
 
+def _bike_plan(request):
+    from .download_regions import cache_path
+    from .multimodal import load_network, plan_legs, VELOCITY
+    from .regional_map import tinyworlds_region
+    from .route_review import open_index
+
+    text=request.get("input")
+    selected=request.get("stops")
+    if not isinstance(text,str) or not 1<=len(text.strip())<=600 or not isinstance(selected,list):
+        raise LauncherError("请先确认路线上的地点。")
+    cached=_map_file(request)
+    city=request["city"]
+    cache=cache_path(request) if request.get("region_cache") else None
+    region=tinyworlds_region(cached.parent.parent,city,cache) if cached.parent.name=="regions" else None
+    with open_index(cached) as index:
+        index.add_pins(request.get("pins",[]))
+        hits=index.select(selected)
+    modes=[s.get("mode_to_next","walking") for s in selected[:-1]]
+    root,extra=load_network(cached,city,text,hits)
+    legs=plan_legs(root,text,hits,modes,extra,bounds=region.get("bbox") if region else None)
+    view=[]
+    for leg in legs:
+        idx=leg["original_leg"]
+        if modes[idx]!="bicycling":
+            continue
+        meters=leg["meters"]
+        view.append(dict(segment=idx+1,mode=leg["mode"],meters=meters,
+                         seconds=round(leg["timing_distance"]/VELOCITY[leg["mode"]]),
+                         start=leg["start"],end=leg["end"],connection=leg.get("connection","")))
+    return {"stages":view}
+
+
 def _bake(request: Dict[str, Any], progress: Callable[[str], None]) -> Path:
     text, duration, output = request.get("input"), request.get("duration", 30), request.get("output_dir")
     city = request.get("city")
@@ -214,6 +246,9 @@ def main(argv: Optional[list] = None) -> int:
                     with open_index(source) as index:
                         result={"ok":True,**local_places(index,source)}
                     result["city"]=request["city"]
+                elif request.get("action")=="bike_plan":
+                    progress("map")
+                    result={"ok":True,**_bike_plan(request)}
                 elif request.get("action") in ("preview","search","pin_map","local_map"):
                     result={"ok":True,**_review(request)}
                 else:

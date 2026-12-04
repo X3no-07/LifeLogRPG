@@ -104,5 +104,7 @@ def test_replan_does_not_push_a_bicycle_through_a_stile():
     fixture=ET.fromstring(ET.tostring(CONNECTOR))
     ET.SubElement(fixture.find("node[@id='3']"),"tag",k="barrier",v="stile")
     a=hit("入口",116.6,35.4); b=("目的地",(1,"node",4,(116.6038,35.4),"attraction"))
-    with pytest.raises(ValueError,match="可用的短途接驳"):
-        plan_legs(fixture,"",[a,b],["bicycling"])
+    legs=plan_legs(fixture,"",[a,b],["bicycling"])
+    assert legs[-1]["connection"] in {"步行接驳","全程步行建议"}
+    assert not any(p["osm_node"]==3 for row in legs if row["mode"]=="bicycling" or row.get("connection")=="推行接驳"
+                   for p in row["plan"]["waypoints"])

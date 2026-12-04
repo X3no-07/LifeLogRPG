@@ -336,36 +336,77 @@ def _vehicle_stages(root,graph,walking,mode,pair):
     direct=_vehicle_path(graph,{a:0},{b:0})
     if direct:
         return [(mode,_plan_from_trip(nodes,direct,[p[0] for p in pair]))]
+    if mode=="bicycling":
+        return _bike_alternative(root,graph,walking,pair,a,b,vehicle)
     forward,backward=_transfer_graph(root,walking,mode)
-    cap=150 if mode=="bicycling" else 240
-    departures,prefix=_walk_reach(forward,a,cap)
-    arrivals,suffix=_walk_reach(backward,b,cap)
-    # Costs are weighted vehicle metres, approximating total travel time.
+    departures,prefix=_walk_reach(forward,a,240)
+    arrivals,suffix=_walk_reach(backward,b,240)
+    # Don't place a walking transfer directly on a motorway or its ramp.
+    safe_ways={int(w.get("id")) for w in root.findall("way")
+               if tags(w).get("highway") not in {"motorway","motorway_link","trunk","trunk_link"}}
+    transfer={q for u,edges in g.items() for v,_,_,w in edges if w in safe_ways for q in (u,v)}
     factor=VELOCITY[mode]/VELOCITY["walking"]
-    transfer=vehicle
-    if mode=="driving":
-        # Don't place a walking transfer directly on a motorway or its ramp.
-        safe_ways={int(w.get("id")) for w in root.findall("way")
-                   if tags(w).get("highway") not in {"motorway","motorway_link","trunk","trunk_link"}}
-        transfer={q for u,edges in g.items() for v,_,_,w in edges if w in safe_ways for q in (u,v)}
     start_choices={i:d*factor for i,d in departures.items() if i in g and (i==a or i in transfer)}
     end_choices={i:d*factor for i,d in arrivals.items() if i in vehicle and (i==b or i in transfer)}
     chain=_vehicle_path(graph,start_choices,end_choices,connector_factor=factor)
     if not chain:
         raise ValueError(f"找不到能到达目的地的{MODES[mode]}道路与可用的短途接驳。请扩大地图范围或改选出行方式")
+    return _transfer_stages(nodes,pair,mode,a,b,chain,prefix,suffix,"步行接驳")
+
+
+def _transfer_stages(nodes,pair,mode,a,b,chain,prefix,suffix,note):
     leave,arrive=chain[0][0],chain[-1][0]
-    note="推行接驳" if mode=="bicycling" else "步行接驳"
     begin=pair[0][0]; end=pair[1][0]
     stages=[]
     if leave!=a:
-        mark="骑行起点（推行接驳）" if mode=="bicycling" else f"上车点（{note}）"
-        stages.append(("walking",_plan_from_trip(nodes,_end_connector(prefix,a,leave),[begin,mark])))
+        mark=f"骑行起点（{note}）" if mode=="bicycling" else f"上车点（{note}）"
+        stages.append(("walking",_plan_from_trip(nodes,_end_connector(prefix,a,leave),[begin,mark]) | {"connection":note}))
         begin=mark
-    arrive_mark=("骑行终点（推行接驳）" if mode=="bicycling" else f"下车点（{note}）") if arrive!=b else end
+    arrive_mark=(f"骑行终点（{note}）" if mode=="bicycling" else f"下车点（{note}）") if arrive!=b else end
     stages.append((mode,_plan_from_trip(nodes,chain,[begin,arrive_mark])))
     if arrive!=b:
-        stages.append(("walking",_plan_from_trip(nodes,_end_connector(suffix,b,arrive,True),[arrive_mark,end])))
+        stages.append(("walking",_plan_from_trip(nodes,_end_connector(suffix,b,arrive,True),[arrive_mark,end]) | {"connection":note}))
     return stages
+
+
+def _bike_alternative(root,graph,walking,pair,a,b,vehicle):
+    nodes,g,_,_=graph
+    foot,back_foot=_transfer_graph(root,walking,"walking")
+    # A bounded pack limits the graph; the full walk is also our time baseline.
+    walk_dist,walk_prev=_walk_reach(foot,a,math.inf)
+    best_walk=walk_dist.get(b)
+    walk_seconds=best_walk/VELOCITY["walking"] if best_walk is not None else math.inf
+    cap=min(best_walk or 2200,4500)
+    factor=VELOCITY["bicycling"]/VELOCITY["walking"]
+    candidates=[]
+    for push in (True,False):
+        forward,backward=_transfer_graph(root,walking,"bicycling") if push else (foot,back_foot)
+        departures,prefix=_walk_reach(forward,a,cap)
+        arrivals,suffix=_walk_reach(backward,b,cap)
+        starts={i:d*factor for i,d in departures.items() if i in g}
+        ends={i:d*factor for i,d in arrivals.items() if i in vehicle}
+        chain=_vehicle_path(graph,starts,ends)
+        if not chain:
+            continue
+        cycling=sum(row[1] for row in chain)
+        if cycling<75:
+            continue
+        walk=departures[chain[0][0]]+arrivals[chain[-1][0]]
+        # No assumption that a shared/rental bike is actually available.
+        # A pedestrian-only connector is allowed only as a separately labeled
+        # walking stage, with bike pickup/leave implied at the transition.
+        seconds=cycling/VELOCITY["bicycling"]+walk/VELOCITY["walking"]+(0 if push else 45)
+        if best_walk is not None and (walk_seconds-seconds<45 or seconds>walk_seconds*.85):
+            continue
+        candidates.append((seconds,not push,chain,prefix,suffix))
+    if candidates:
+        _,walk_only,chain,prefix,suffix=min(candidates,key=lambda c:c[:2])
+        return _transfer_stages(nodes,pair,"bicycling",a,b,chain,prefix,suffix,
+                                "步行接驳" if walk_only else "推行接驳")
+    if best_walk is not None:
+        return [("walking",_plan_from_trip(nodes,_end_connector(walk_prev,a,b),
+                   [p[0] for p in pair]) | {"connection":"全程步行建议"})]
+    raise ValueError("找不到能连通的骑行、步行或接驳路线。请扩大地图范围或重新选点")
 
 
 VELOCITY={"walking":1.25,"bicycling":4.0,"driving":9.0,"bus":6.0,"subway":12.0,"train":20.0}
@@ -404,7 +445,7 @@ def plan_legs(root,text,hits,modes,extra=(),*,bounds=None):
                          buffer=actual=="driving" and distance>2000,mode=actual,
                          start=plan["stops"][0]["name"],end=plan["stops"][-1]["name"],original_leg=i)
                 if actual=="walking" and mode!="walking":
-                    leg["connection"]="推行接驳" if mode=="bicycling" else "步行接驳"
+                    leg["connection"]=plan["connection"]
                 legs.append(leg)
         except ValueError as e:
             raise ValueError(f"第 {i+1} 段（{pair[0][0]} → {pair[1][0]} · {MODES[mode]}）：{e}") from e
@@ -453,13 +494,9 @@ def _stage_times(legs,duration,events):
         if e is not None:e["play_seconds"]=d
     return [tot[id(a)] for a in legs]
 
-def bake(text,hits,modes,city,cached,output,duration,progress, *, downloaded_region=None, require_tinyworlds=False):
+def load_network(cached,city,text,hits):
     from .modes.zero_key_text import _read_osm
     from .city_pack import read_city_pack
-    from .clients.osm import parse_osm_api_xml,parse_overpass
-    from .buildings_overlay import augment
-    from .iso_art import render
-    progress("map")
     if city=="上海":
         root,_=read_city_pack(cached,text,hits)
     else:
@@ -468,6 +505,15 @@ def bake(text,hits,modes,city,cached,output,duration,progress, *, downloaded_reg
     rail=cached.with_name("shanghai-transit.json")
     if city=="上海" and rail.is_file():
         extra=json.loads(rail.read_text(encoding="utf-8"))
+    return root,extra
+
+
+def bake(text,hits,modes,city,cached,output,duration,progress, *, downloaded_region=None, require_tinyworlds=False):
+    from .clients.osm import parse_osm_api_xml,parse_overpass
+    from .buildings_overlay import augment
+    from .iso_art import render
+    progress("map")
+    root,extra=load_network(cached,city,text,hits)
     legs=plan_legs(root,text,hits,modes,extra,bounds=downloaded_region.get("bbox") if downloaded_region else None)
     from .diary_events import events_for_stops
     events=events_for_stops(text,[h[0] for h in hits])

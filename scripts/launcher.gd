@@ -82,8 +82,57 @@ func _preview(input:String,duration:float,city_name:String) -> void:
 func _search(query:String) -> void:
     _run_job("search",{"query":query})
 
+var _bike_selection: Array = []
+
 func _confirmed(selected:Array) -> void:
+    for i in range(selected.size()-1):
+        if selected[i].get("mode_to_next","walking")=="bicycling":
+            _bike_selection=selected.duplicate(true)
+            _run_job("bike_plan",{"stops":_bike_selection})
+            return
     _run_job("bake",{"stops":selected})
+
+
+func _confirm_bicycle(result:Dictionary) -> void:
+    review_status("")
+    var dialog:=ConfirmationDialog.new()
+    dialog.title="确认骑行方案"
+    dialog.ok_button_text="采用方案并生成回放"
+    dialog.cancel_button_text="返回修改"
+    dialog.min_size=Vector2i(700,320)
+    var scroll:=ScrollContainer.new()
+    scroll.custom_minimum_size=Vector2(690,280)
+    var detail:=Label.new()
+    detail.custom_minimum_size.x=650
+    detail.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+    var lines:Array[String]=[]
+    var segment:=0
+    var walk_only:=false
+    var pickup:=false
+    for row in result.get("stages",[]):
+        var idx:=int(row.get("segment",0))
+        if idx!=segment:
+            lines.append("第 %d 段" % idx)
+            segment=idx
+        var kind:=str(row.get("connection",""))
+        walk_only=walk_only or kind=="全程步行建议"
+        pickup=pickup or kind=="步行接驳"
+        if kind.is_empty(): kind="骑行" if row.get("mode","")=="bicycling" else "步行"
+        lines.append("%s · %d 米  |  %s → %s" % [kind,int(row.get("meters",0)),str(row.get("start","")),str(row.get("end",""))])
+    if walk_only: lines.append("未找到明显省时的骑行组合；标为「全程步行建议」的段落不会显示为骑行。")
+    if pickup: lines.append("此方案需在骑行起点取车或在骑行终点还车，程序未核实车辆是否可用。")
+    detail.text="\n".join(lines)
+    scroll.add_child(detail)
+    dialog.add_child(scroll)
+    add_child(dialog)
+    var chosen:=_bike_selection.duplicate(true)
+    _bike_selection=[]
+    dialog.confirmed.connect(func():
+        dialog.queue_free()
+        _run_job("bake",{"stops":chosen}))
+    dialog.canceled.connect(dialog.queue_free)
+    dialog.popup_centered()
+
 
 func _make_pin_map(focus:Dictionary) -> void:
     var params:Dictionary={}
@@ -182,7 +231,7 @@ func _run_job(op:String, extra:Dictionary={}) -> void:
         _job_status("无法写入生成请求。请检查当前账户的写入权限。", true)
         return
     var payload:Dictionary={"region_cache":ProjectSettings.globalize_path("user://map-packs"),"action":op,"duration":_duration,"output_dir":output_dir,"city":_route_city}
-    if op in ["preview","bake"]: payload["input"]=_draft
+    if op in ["preview","bake","bike_plan"]: payload["input"]=_draft
     if op not in ["pin_map","local_map","local_places","place_lookup","download_pack"]: payload["pins"]=_pins_for_city()
     payload.merge(extra,true)
     request.store_string(JSON.stringify(payload))
@@ -278,6 +327,9 @@ func _finish_worker(result: Variant) -> void:
     if _op=="preview":
         show_status("")
         show_review(result)
+        return
+    if _op=="bike_plan":
+        _confirm_bicycle(result)
         return
     if _op=="search":
         show_found(result)
