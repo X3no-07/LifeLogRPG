@@ -99,3 +99,60 @@ def test_cross_worker_missing_pack_error(packs):
                                 "side":"destination","query":"万象城"},ensure_ascii=False),encoding="utf-8")
     assert main([str(file)])==1
     assert "请先下载" in json.loads((packs/"result.json").read_text(encoding="utf-8"))["message"]
+
+
+def _stops(packs, indexes=(0,1,2)):
+    endpoints=[_end(packs,area,query) for area,query in [
+        ("城南商业区","万象城"),("西海岸校区","海洋大学"),("崂山校区","海洋大学")]]
+    return [endpoints[i] for i in indexes]
+
+
+def _bake_checkpoints(packs, stops, seconds=9):
+    output=_request(packs)
+    output.update(checkpoints=stops,duration=seconds)
+    def draw(_, dest, _seconds):
+        dest.parent.mkdir(exist_ok=True,parents=True)
+    return json.loads(bake(output,lambda _:None,draw=draw).read_text(encoding="utf-8"))
+
+
+def test_three_distinct_regions_keep_user_order_and_loading_at_each_gap(packs):
+    result=_bake_checkpoints(packs,_stops(packs,(2,0,1)))
+    legs=result["legs"]
+    assert [a["kind"] for a in legs]==["map","loading","map","loading","map"]
+    assert [a["start"] for a in legs[::2]]==["中国海洋大学崂山校区","万象城","中国海洋大学西海岸校区"]
+    assert [a["scene"] for a in legs[::2]]==["0/iso.json","2/iso.json","4/iso.json"]
+    for a in legs[1::2]:
+        assert a["mode"]=="cross_region" and a["visual_mode"]=="subway"
+        assert a["seconds"]==1.0 and "meters" not in a and "line" not in a
+    assert all(a["t1"]==b["t0"] for a,b in zip(legs,legs[1:]))
+
+
+def test_nonadjacent_return_to_original_map_is_supported(packs):
+    legs=_bake_checkpoints(packs,_stops(packs,(0,1,0)))["legs"]
+    assert [a["start"] for a in legs[::2]]==["万象城","中国海洋大学西海岸校区","万象城"]
+
+
+def test_adjacent_duplicate_after_reorder_is_rejected(packs):
+    with pytest.raises(ValueError,match="相邻的两个地点重复"):
+        _bake_checkpoints(packs,_stops(packs,(0,1,1,2)))
+
+
+def test_ten_checkpoints_with_short_play_length_fit_history_limit(packs):
+    raw=_bake_checkpoints(packs,_stops(packs,(0,1)*5),seconds=5)
+    assert raw["duration"]==19 and len(raw["legs"])==19
+    assert all(a["t1"]-a["t0"]==1 for a in raw["legs"])
+    assert raw["legs"][-1]["t1"]==raw["duration"]
+
+
+def test_point_count_limits_prevent_incomplete_or_huge_playbacks(packs):
+    for indexes in [(),(0,),(0,1)*6]:
+        with pytest.raises(ValueError,match="2 到 10"):
+            _bake_checkpoints(packs,_stops(packs,indexes))
+
+
+def test_multi_area_missing_one_checkpoint_fails_before_drawing(packs):
+    req={**_request(packs),"checkpoints":_stops(packs)}
+    req["checkpoints"][1]["area"]="丢失地图"
+    with pytest.raises(ValueError,match="已下载地图"):
+        bake(req,lambda _:None,draw=lambda *_: pytest.fail("partial replay"))
+    assert not (packs/"result").exists()

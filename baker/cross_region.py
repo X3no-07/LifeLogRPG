@@ -1,4 +1,4 @@
-"""Replay two verified offline places with an honest skip between the maps."""
+"""Replay an ordered sequence of verified offline checkpoints with map cuts."""
 import json
 import math
 from pathlib import Path
@@ -10,6 +10,7 @@ from .route_review import open_index
 
 VISUAL_MODES = frozenset(("generic", "bus", "subway", "train", "hsr", "airplane"))
 CUT_SECONDS = 1.0
+MAX_STOPS = 10
 
 
 def _area(root, label):
@@ -37,7 +38,7 @@ def search(request):
     entry = _area(root, request.get("area"))
     query = request.get("query")
     side = request.get("side")
-    if (side not in ("origin", "destination") or not isinstance(query, str)
+    if (side not in ("origin", "destination", "checkpoint") or not isinstance(query, str)
             or not 2 <= len(query.strip()) <= 60):
         raise ValueError("请输入要搜索的地点（2–60 个字）。")
     with open_index(Path(entry["map_path"])) as index:
@@ -57,7 +58,7 @@ def search(request):
 
 def _endpoint(cache, selected):
     if not isinstance(selected, dict):
-        raise ValueError("请分别在两张地图里选定起点和终点。")
+        raise ValueError("请为每一站选择一张地图和一个地点。")
     entry = _area(cache, selected.get("area"))
     with open_index(Path(entry["map_path"])) as index:
         name, hit = index.select_one(selected.get("place"))
@@ -87,7 +88,7 @@ def _draw(endpoint, target, seconds):
 
 def bake(request, progress, *, draw=_draw):
     if request.get("skip_confirmed") is not True:
-        raise ValueError("请先确认：这里只回放两端，跨区途中不计算也不绘制。")
+        raise ValueError("请先确认回放顺序。")
     seconds = request.get("duration")
     if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 5 <= seconds <= 120:
         raise ValueError("请输入 5 到 120 秒的回放时长。")
@@ -99,25 +100,38 @@ def bake(request, progress, *, draw=_draw):
         raise ValueError("请选择有效的过场动画。")
     root = cache_path(request)
     progress("map")
-    left = _endpoint(root, request.get("origin"))
-    right = _endpoint(root, request.get("destination"))
-    if left[0]["id"] == right[0]["id"]:
-        raise ValueError("起点和终点在同一张地图，请用普通路线回放。")
-    if left[2][1:3] == right[2][1:3]:
-        raise ValueError("两张重叠地图选中了同一个地点，请重选。")
+    selected = request.get("checkpoints", [request.get("origin"), request.get("destination")])
+    if not isinstance(selected, list) or not 2 <= len(selected) <= MAX_STOPS:
+        raise ValueError(f"请按顺序选择 2 到 {MAX_STOPS} 个地点。")
+    endpoints = [_endpoint(root, point) for point in selected]
+    if len({point[0]["id"] for point in endpoints}) < 2:
+        raise ValueError("所有地点都在同一张地图，请用普通路线回放。")
+    if any(a[2][1:3] == b[2][1:3] for a,b in zip(endpoints,endpoints[1:])):
+        raise ValueError("相邻的两个地点重复，请删除一个。")
     out = Path(output)
-    span = (seconds - CUT_SECONDS) / 2
-    def hold(index, endpt, begin, end):
-        rel = f"{index}/iso.json"
+    # Preserve a full one-second cut and at least one second at each checkpoint.
+    # With the history limit of 20 stages, 10 checkpoints yield at most 19.
+    seconds = max(seconds, (len(endpoints) - 1) * CUT_SECONDS + len(endpoints))
+    span = (seconds - (len(endpoints) - 1) * CUT_SECONDS) / len(endpoints)
+    def hold(i, endpt, begin, end):
+        rel = f"{2*i}/iso.json"
         draw(endpt, out/rel, end-begin)
+        caption = "起点" if i == 0 else "终点" if i == len(endpoints)-1 else "第 %d 站" % (i+1)
         return {"kind": "map", "mode": "walking", "hold": True, "meters": 0, "scene": rel,
-                "start": endpt[1], "end": endpt[1], "connection": "跨地区 · 起点" if index==0 else "跨地区 · 终点",
+                "start": endpt[1], "end": endpt[1], "connection": "跨地区 · "+caption,
                 "t0": begin, "t1": end}
     progress("render")
-    legs = [hold(0,left,0.0,span), {
-        "kind": "loading", "mode": "cross_region", "visual_mode": visual,
-        "start": left[1], "end": right[1], "t0": span, "t1": span + CUT_SECONDS, "seconds": CUT_SECONDS,
-    }, hold(2,right,span+CUT_SECONDS,seconds)]
+    legs = []
+    t = 0.0
+    for i, endpoint in enumerate(endpoints):
+        terminal = i == len(endpoints)-1
+        end = seconds if terminal else t+span
+        legs.append(hold(i,endpoint,t,end))
+        if not terminal:
+            legs.append({"kind": "loading", "mode": "cross_region", "visual_mode": visual,
+                         "start": endpoint[1], "end": endpoints[i+1][1],
+                         "t0": end, "t1": end+CUT_SECONDS, "seconds": CUT_SECONDS})
+            t = end+CUT_SECONDS
     result=out/"travel.json"
     temporary=result.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(
