@@ -9,20 +9,13 @@ def render(plan,osm,duration,city,path,*,building_release="",events=(),locked_ev
     route=[(p["lon"],p["lat"]) for p in plan["waypoints"]]
     if downloaded_region:
         from .desktop_tinyworlds import make_frame
-        from .regional_showcase import prepared_frame, has_satellite_layer
-        frame=prepared_frame(route,downloaded_region)
-        prepared=frame is not None
-        height_counts=None
-        overture_ocean=False
-        terrain_meta=None
-        if not prepared:
-            frame, meta = make_frame(route,osm,downloaded_region,use_prepared=False,return_meta=True)
-            height_counts=meta.get("height_counts")
-            overture_ocean=bool(meta.get("overture_ocean"))
-            terrain_meta=meta.get("terrain")
-        source="tinyworlds-jining-showcase" if prepared else "tinyworlds-downloaded-original"
-        surface_profile=("jining-showcase" if downloaded_region.get("id")=="jining-schools" else
-                         ("regional-esa" if has_satellite_layer(downloaded_region) else "regional-osm"))
+        from .regional_showcase import has_satellite_layer
+        frame, meta = make_frame(route,osm,downloaded_region,use_prepared=False,return_meta=True)
+        height_counts=meta.get("height_counts")
+        overture_ocean=bool(meta.get("overture_ocean"))
+        terrain_meta=meta.get("terrain")
+        source="tinyworlds-downloaded-original"
+        surface_profile="regional-esa" if has_satellite_layer(downloaded_region) else "regional-osm"
         return _write_map(plan,osm,duration,city,path,route,frame.project,frame.ground,frame.foreground,
             building_release,events,locked_events,art_source=source,
             vertical_pixels_per_metre=frame.vertical_pixels_per_metre,surface_profile=surface_profile,

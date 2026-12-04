@@ -33,17 +33,18 @@ def driving_map(tmp_path, monkeypatch):
     return do_bake
 
 
-def test_long_driving_uses_full_prepared_map_and_no_new_render(driving_map, monkeypatch):
+def test_long_driving_uses_the_original_full_map_not_old_prepared_art(driving_map, monkeypatch):
     ground = Image.new("RGBA", (800, 489), "#9caa7b")
     front = Image.new("RGBA", ground.size)
     projection = SimpleNamespace(ground=ground, foreground=front,
         project=lambda p: (round((p[0] - 116.6) * 9000 + 100), round((p[1] - 35.4) * 6000 + 220)),
         vertical_pixels_per_metre=.8)
-    monkeypatch.setattr("baker.regional_showcase.prepared_frame", lambda *_: projection)
+    monkeypatch.setattr("baker.regional_showcase.prepared_frame", lambda *_: pytest.fail("old prepared art bypassed the full original renderer"))
     monkeypatch.setattr("baker.regional_showcase.has_satellite_layer", lambda *_: False)
-    def unexpected(*_, **__):
-        pytest.fail("a prepared full map should not be rebuilt at driving distance")
-    monkeypatch.setattr("baker.desktop_tinyworlds.make_frame", unexpected)
+    def original(route, _osm, _entry, *, use_prepared, return_meta):
+        assert not use_prepared and return_meta and len(route)>1
+        return projection, {"pipeline":"Original Tinyworlds"}
+    monkeypatch.setattr("baker.desktop_tinyworlds.make_frame", original)
     scene = driving_map(downloaded_region={"id": "test", "bbox": [116.59, 35.39, 116.66, 35.41]},
                         require_tinyworlds=True)
     assert Image.open(scene.with_name("iso-ground.png")).getpixel((0, 0)) == (156, 170, 123, 255)

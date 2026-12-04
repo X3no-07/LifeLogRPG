@@ -59,6 +59,9 @@ if(composed){
   }
 }
 
+if(job.original_layers){
+  await renderOriginal();
+}else{
 const sink=new PolySink(), vol=new PolySink(), lines=new LineSink(), groundKinds=[];
 const bArrays={base:[],top:[],roofH:[],roofShape:[],wall:[],roof:[],glass:[],pattern:[],flags:[],seed:[],ridge:[],center:[],area:[]};
 const pt=(p)=>proj.toMap(...p);
@@ -203,3 +206,64 @@ fs.writeFileSync(path.join(out,"ground.rgba"),Buffer.from(ground.buffer));
 fs.writeFileSync(path.join(out,"front.rgba"),Buffer.from(front.buffer));
 fs.writeFileSync(path.join(out,"scene.json"),JSON.stringify({geo,rect,buildings:scene.vol.count,height_counts:heightCounts,terrain:relief?{datum:relief.datum,min:relief.min,max:relief.max,spread:relief.spread,visual_scale:relief.scale,max_extra_m:relief.maxExtraMeters}:null,
  pipeline:"Tinyworlds ChunkRenderer / upstream 0d48a72688875b9642dca48ea63405f0704e40de"}));
+}
+
+async function renderOriginal(){
+  const {prepareScene,UPSTREAM_COMMIT}=await import("./original/scene.mjs");
+  const {scene,upstreamPath}=await prepareScene({
+    geo,rect,bounds:job.bounds,layers:job.original_layers
+  },path.join(out,"original-scene"));
+  const {pathToFileURL}=await import("node:url");
+  const imported=entry=>import(pathToFileURL(path.join(upstreamPath,entry)));
+  // On flat land use the unmodified renderer. On relief use the same
+  // registry, geometry, materials, generated vegetation and paint order,
+  // with LifeLog's existing elevation-only projection changes.
+  const Original=relief?ChunkRenderer:(await imported("render/chunk.js")).ChunkRenderer;
+  const bin=relief?binRect:(await imported("render/bin.js")).binRect;
+  const palette=relief?buildPalette:(await imported("render/palette.js")).buildPalette;
+  const renderer=new Original(scene);
+  if(relief){
+    const coast=new PolySink();
+    for(const f of oceans){
+      coast.begin();
+      for(const r of [f.nodes,...(f.holes??[])])coast.ring(r.flatMap(p=>proj.toMap(...p)),r.length);
+      coast.end();
+    }
+    const sea=coast.arrays("sea");
+    const bases=new Float32Array(scene.vol.count);
+    for(let i=0;i<scene.vol.count;i++){
+      const x=scene.vol.center[2*i],y=scene.vol.center[2*i+1];
+      const rise=proj.rise(relief.point(...proj.toLonLat(x,y)));
+      bases[i]=rise;scene.vol.base[i]+=rise;scene.vol.top[i]+=rise;
+    }
+    // Tree sprites and road paint are attached to the same relief as footsteps.
+    relief.rise=proj.rise;relief.lonLat=proj.toLonLat;
+    relief.paint=(r,j)=>groundRelief(r,j,relief,{
+      xy:sea["sea.xy"],vertStart:sea["sea.vertStart"],ringStart:sea["sea.ringStart"],polygons:oceans.length
+    });
+    relief.at=(x,y)=>Math.round(proj.rise(relief.point(...proj.toLonLat(x,y))));
+    relief.buildingBase=bases;
+    renderer.relief=relief;
+  }
+  const indices=renderer.render(bin(scene,relief?{...rect,h:H+relief.extra}:rect));
+  const pal=palette().rgba;
+  const ground=new Uint32Array(W*H),front=new Uint32Array(W*H);
+  let visible=0;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const i=y*W+x,k=indices[i];
+    if(k===TRANSPARENT)continue;
+    visible++;
+    ground[i]=pal[k];
+    const map=(rect.y0+y-renderer.sy0)*renderer.SW+rect.x0+x-renderer.sx0;
+    if(renderer.obj[map]>0&&renderer.hb[map]>=3)front[i]=ground[i];
+  }
+  if(visible<2000)throw Error("No useful original Tinyworlds pixels");
+  fs.writeFileSync(path.join(out,"ground.rgba"),Buffer.from(ground.buffer));
+  fs.writeFileSync(path.join(out,"front.rgba"),Buffer.from(front.buffer));
+  fs.writeFileSync(path.join(out,"scene.json"),JSON.stringify({
+    geo,rect,buildings:scene.vol.count,ground:scene.ground.count,roads:scene.lines.count,trees:scene.trees.count,
+    height_counts:job.height_counts,terrain:relief?{datum:relief.datum,min:relief.min,max:relief.max,spread:relief.spread,
+      visual_scale:relief.scale,max_extra_m:relief.maxExtraMeters}:null,
+    pipeline:"Original Tinyworlds scene + render / "+UPSTREAM_COMMIT
+  }));
+}

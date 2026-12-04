@@ -117,9 +117,8 @@ def local_features(osm, xml=None, *, infer_missing_heights=False):
 
 def make_frame(route,osm,entry,*,return_meta=False,use_prepared=True,showcase_baseline=False):
     from .modes.zero_key_text import _read_osm
-    from .regional_showcase import has_satellite_layer, load_surface, prepared_frame
-    from .regional_surfaces import mapped_surfaces
-    if use_prepared and not return_meta:
+    from .regional_showcase import load_surface, prepared_frame
+    if use_prepared and showcase_baseline and not return_meta:
         cached = prepared_frame(route, entry)
         if cached is not None:
             return cached
@@ -141,27 +140,22 @@ def make_frame(route,osm,entry,*,return_meta=False,use_prepared=True,showcase_ba
         from .water_repair import incomplete_ids, with_cached_surfaces
         osm,seen,ocean=with_cached_surfaces(osm,Path(entry["map_path"]),bounds)
         allow_water_fallback=bool(set(incomplete_ids(xml.encode() if isinstance(xml,str) else xml))-seen)
-    use_height_estimates = str(entry.get("id", "")).startswith("pack-") and not showcase_baseline
-    features=local_features(osm,xml,infer_missing_heights=use_height_estimates)
-    try:
-        extra_surface=[f for f in load_surface(entry) if f["kind"]!="lake" or allow_water_fallback
-                       or entry.get("id")=="jining-schools"]
-    except (OSError,ValueError,TypeError,KeyError):
-        extra_surface=[]
+    features=local_features(osm,xml) if showcase_baseline else {
+        "water":[{"nodes":f["nodes"],"holes":f.get("holes",[]),"area":True,"ocean":True}
+                 for f in osm.get("water",[]) if f.get("type")=="ocean"]
+    }
     if showcase_baseline:
         features.update(surfaces=[],profile="",framing="jining-showcase")
-    elif entry.get("id")=="jining-schools":
-        # The curated example includes its own mapped parcels and avoids drawing them twice.
-        features.update(surfaces=extra_surface or mapped_surfaces(xml),profile="jining-showcase")
     else:
-        mapped=mapped_surfaces(xml)
+        from .original_streets import convert
         try:
-            from .vegetation import reconcile
-            features["green"],mapped,extra_surface=reconcile(features["green"],mapped,extra_surface,bounds,
-                satellite_available=has_satellite_layer(entry))
-        except (ImportError,ValueError,TypeError):
-            pass
-        features.update(surfaces=[*extra_surface,*mapped],profile="regional-art")
+            extra_surface=[f for f in load_surface(entry) if f["kind"]!="lake" or allow_water_fallback]
+        except (OSError,ValueError,TypeError,KeyError):
+            extra_surface=[]
+        counts={}
+        layers,_=convert(xml,dict(zip(("west","south","east","north"),bounds)),
+                         scene_data=osm,supplemental_surfaces=extra_surface,height_counts=counts)
+        features.update(original_layers=layers,height_counts=counts)
     from .elevation import load as load_elevation, sample as elevation_at
     terrain=None if showcase_baseline else load_elevation(Path(entry["map_path"]),bounds)
     if terrain:
@@ -171,9 +165,13 @@ def make_frame(route,osm,entry,*,return_meta=False,use_prepared=True,showcase_ba
         inp=d/"job.json"
         inp.write_text(json.dumps({**features,"bounds":bounds,"route":route},separators=(",",":")),encoding="utf-8")
         try:
-            r=subprocess.run([str(node),str(script),str(inp),str(d)],capture_output=True,timeout=50,
+            r=subprocess.run([str(node),str(script),str(inp),str(d)],capture_output=True,timeout=95,
                               creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-            if r.returncode:raise ValueError("Tinyworlds 未能画出该区，请缩短路线或重新下载。")
+            if r.returncode:
+                detail=r.stderr.decode("utf-8",errors="replace") if isinstance(r.stderr,bytes) else str(r.stderr)
+                if any(x in detail for x in ("ERR_MODULE_NOT_FOUND","signed Tinyworlds DuckDB spatial","ERR_DLOPEN_FAILED","Extension version mismatch","module could not be found")):
+                    raise ValueError("原版 Tinyworlds 离线绘图组件不全，请完整解压新包。")
+                raise ValueError("原版 Tinyworlds 未能画出该区，请缩短路线或检查地图数据。")
             out=json.loads((d/"scene.json").read_text(encoding="utf-8"))
             out["overture_ocean"]=ocean
             geo,rect=out["geo"],out["rect"]

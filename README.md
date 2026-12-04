@@ -11,6 +11,8 @@
 
 这就是唯一的桌面回放入口。原型时期的俯视播放器已不再作为场景或桌面入口提供。不会删除本机历史；旧画面也不会自动重画，要换画法请重新确认并生成路线。
 
+新生成的地区回放默认使用 [Tinyworlds 原版街景](runtime_tinyworlds/original/README.md)。整体沿用原版的道路画法、街树密度、地面层次、屋顶、立面、阴影与调色，不挪用原项目的费城地标。地图、楼高和海拔仍来自本地地图包，补充数据不改变路网和路线确认。
+
 沿海地区会另外裁切 [Overture 海面](https://docs.overturemaps.org/schema/reference/base/water/)到当前下载范围，本机地图和像素回放共用这份离线数据。下载时如果没取到海面，已有地图和路线仍可用，可按原范围重试。升级旧版时先重新下载原范围，再确认并重新生成回放。
 
 点位和街景受公开地图覆盖限制。走路、骑行、开车分别用对应的路网；公交、地铁、火车按离线的有向站序匹配，不是实时规划。断路或地点不足时会提示，不能用直线冒充路线。地图数据 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。
@@ -19,10 +21,10 @@
 
 ## 从源码启动
 
-需要 Godot 4.7（使用匹配版本的导出模板）、Python 3 和 Node.js 22+。从仓库根目录启动默认场景：
+需要 Godot 4.7（使用匹配版本的导出模板）、Python 3 和 Node.js 22.15+。另按 [原版渲染依赖说明](runtime_tinyworlds/original/README.md) 安装 Node 依赖及签名的离线空间组件。从仓库根目录启动默认场景：
 
 ```powershell
-python -m pip install Pillow requests pytest
+python -m pip install Pillow requests pytest shapely duckdb
 godot --path .
 ```
 
