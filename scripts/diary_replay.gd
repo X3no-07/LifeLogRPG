@@ -344,7 +344,7 @@ func _draw() -> void:
     var headline:="万达大厅 · 室内示意" if _room_alpha>.52 else city_name+" · "+("像素回放" if stage_caption.is_empty() else stage_caption)
     var title_width:=font.get_string_size(headline,HORIZONTAL_ALIGNMENT_LEFT,-1,26).x
     draw_style_box(_pill(Color("#11242d")),Rect2(26,23,clampf(title_width+40,279,610),91))
-    draw_string(font,Vector2(47,53),"LIFELOG RPG     /     0 KEY",HORIZONTAL_ALIGNMENT_LEFT,-1,14,ICE)
+    draw_string(font,Vector2(47,53),"LIFELOG RPG",HORIZONTAL_ALIGNMENT_LEFT,-1,14,ICE)
     draw_string(font,Vector2(47,91),headline,HORIZONTAL_ALIGNMENT_LEFT,560,26,Color.WHITE)
     draw_style_box(_pill(Color("#11242d")),Rect2(1041,26,214,41))
     draw_string(font,Vector2(1061,53),"%s · %.2f km" % [{"walking":"步行","bicycling":"骑车","driving":"开车"}.get(travel_mode,"路线"),meters/1000.0],HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color.WHITE)

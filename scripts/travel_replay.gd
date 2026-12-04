@@ -92,7 +92,7 @@ func _draw() -> void:
     var fade:=clampf(minf(t,1-t)*18.0,.0,1.0)
     draw_rect(Rect2(0,0,1280,782),Color("#0b151c"))
     draw_rect(Rect2(116,122,1048,504),Color("#13272d") * Color(fade*.65+.35,fade*.65+.35,fade*.65+.35))
-    draw_string(font,Vector2(164,191),"LIFELOG RPG   /   0 KEY     ·     %d/%d" % [stage+1,legs.size()],HORIZONTAL_ALIGNMENT_LEFT,-1,19,Color("#a0c4bd"))
+    draw_string(font,Vector2(164,191),"LIFELOG RPG     ·     %d/%d" % [stage+1,legs.size()],HORIZONTAL_ALIGNMENT_LEFT,-1,19,Color("#a0c4bd"))
     draw_string(font,Vector2(164,260),text,HORIZONTAL_ALIGNMENT_LEFT,-1,43,Color("#f5e4b6"))
     var line_name:=TextLine.new()
     line_name.add_string(str(l.get("line","")),font,22)

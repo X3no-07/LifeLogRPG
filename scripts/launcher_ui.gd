@@ -12,7 +12,7 @@ extends Control
 #   - 入场：标题区和表单卡片弹簧弹入（阻尼默认临界）
 #
 # 只改 UI，不碰逻辑：信号、成员名、方法名、行为全保留，launcher.gd 不用改。
-# 覆盖的功能：0 Key 日记、城市/秒数、路线确认（改出行方式/搜索/插入/替换/
+# 覆盖的功能：日记、城市/秒数、路线确认（改出行方式/搜索/插入/替换/
 # 上移/下移/删除）、地图选点（缩放/拖动/取名/保存为常用）、历史存档重播。
 # 竖屏坑（上一轮修过）：项目开了 viewport 拉伸（aspect=keep），逻辑视口永远是
 # 1280×782，所以竖排判断看物理窗口尺寸（get_window().size），不是逻辑宽度；
@@ -286,7 +286,7 @@ func _build_form() -> void:
     var map_download_button:=_button("下载地图")
     map_download_button.pressed.connect(_open_region_downloader)
     top_row.add_child(map_download_button)
-    hint=_label("输入日记，识别地点并确认路线。无需 Key。",15,MUTED)
+    hint=_label("输入日记，识别地点并确认路线。",15,MUTED)
     hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     body.add_child(hint)
 
@@ -440,19 +440,19 @@ func _switch_city(i:int) -> void:
     _update_local_context(_city_value(i))
     if _no_presets:
         previous_example=""
-        hint.text="没有预装地图。请先点击「下载地图」。" if _city_value(i).is_empty() else "使用本机地区地图，识别地点和回放不需要 Key。"
+        hint.text="没有预装地图。请先点击「下载地图」。" if _city_value(i).is_empty() else "使用已下载的地图。"
         _sync_submit()
         return
     if i>=0 and i<3:
         previous_example=[SHANGHAI,HANGZHOU,JINING][i]
         example_button.text=["填入上海示例","填入西湖示例","填入济宁步行示例"][i]
-        hint.text=["输入日记，识别地点并确认路线。无需 Key。","杭州仅覆盖西湖区域。输入日记后可确认路线，无需 Key。","济宁仅覆盖任城试验区域。地点以离线地图的标注为准。"][i]
+        hint.text=["输入日记，识别地点并确认路线。","杭州仅覆盖西湖区域。输入日记后可确认路线。","济宁仅覆盖任城试验区域。地点以离线地图的标注为准。"][i]
     else:
         previous_example=str(_region_options[i-3].get("example","")).substr(0,600)
         if previous_example.is_empty() and _city_value(i)=="南京夫子庙":
             previous_example="从南京夫子庙步行到江南贡院。"
         example_button.text="填入地区示例"
-        hint.text="使用已安装的地区地图包，识别地点和回放不需要 Key。"
+        hint.text="使用已下载的地图。"
     example_button.disabled=previous_example.is_empty()
     if diary.text==old_example:
         diary.text=previous_example
@@ -1813,7 +1813,7 @@ const REGION_PRESETS := [
     ["济宁万达周边",116.5997,35.4087]]
 func _build_region_downloader() -> void:
     _regions_popup=ConfirmationDialog.new()
-    _regions_popup.title="下载地区地图 · 0 Key"
+    _regions_popup.title="下载地区地图"
     _regions_popup.min_size=Vector2i(650,510)
     _regions_popup.get_ok_button().hide()
     _regions_popup.get_cancel_button().hide()
