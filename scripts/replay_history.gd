@@ -87,7 +87,7 @@ static func _valid_travel(data:Dictionary,folder:String,full:bool) -> bool:
     var duration:=float(data["duration"])
     if duration<5 or duration>120 or not _valid_events(data,duration): return false
     var legs: Variant=data.get("legs")
-    if not legs is Array or legs.is_empty() or legs.size()>20: return false
+    if not legs is Array or legs.is_empty() or legs.size()>40: return false
     var a:=0.0
     for i in range(legs.size()):
         var l:Variant=legs[i]
