@@ -99,7 +99,8 @@ func _sync_camera_button() -> void:
     camera_button.tooltip_text="点击或按 C，在全景和局部跟随之间切换" if available else "过场不显示地图；进入下一段地图后恢复所选镜头"
 
 func _uses_loading(leg: Dictionary) -> bool:
-    return leg.get("kind")=="loading" and leg.get("mode")=="cross_region"
+    return (leg.get("kind")=="loading" and leg.get("mode")=="cross_region") or (
+        leg.get("kind")=="transit" and leg.get("mode") in ["bus","subway"])
 
 func _draw() -> void:
     if stage<0 or legs[stage]["kind"]!="transit" or _uses_loading(legs[stage]): return

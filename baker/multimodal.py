@@ -518,7 +518,8 @@ def bake(text,hits,modes,city,cached,output,duration,progress, *, downloaded_reg
     from .diary_events import events_for_stops
     events=events_for_stops(text,[h[0] for h in hits])
     if events: legs=_staged_events(legs,hits,events)
-    durations=_stage_times(legs,duration,events)
+    from .transit_timing import schedule
+    legs,duration,durations=schedule(legs,hits,duration,events,_stage_times)
     if any(a['kind']=="map" for a in legs):
         scene,release=augment(parse_overpass(parse_osm_api_xml(ET.tostring(root,encoding="unicode"))),city,cached.parent,map_path=cached)
     progress("render")
