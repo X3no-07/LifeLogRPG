@@ -359,10 +359,10 @@ def _transfer_stages(nodes,pair,mode,a,b,chain,prefix,suffix,note):
     begin=pair[0][0]; end=pair[1][0]
     stages=[]
     if leave!=a:
-        mark=f"骑行起点（{note}）" if mode=="bicycling" else f"上车点（{note}）"
+        mark="骑行起点" if mode=="bicycling" else "上车点"
         stages.append(("walking",_plan_from_trip(nodes,_end_connector(prefix,a,leave),[begin,mark]) | {"connection":note}))
         begin=mark
-    arrive_mark=(f"骑行终点（{note}）" if mode=="bicycling" else f"下车点（{note}）") if arrive!=b else end
+    arrive_mark=("骑行终点" if mode=="bicycling" else "下车点") if arrive!=b else end
     stages.append((mode,_plan_from_trip(nodes,chain,[begin,arrive_mark])))
     if arrive!=b:
         stages.append(("walking",_plan_from_trip(nodes,_end_connector(suffix,b,arrive,True),[arrive_mark,end]) | {"connection":note}))

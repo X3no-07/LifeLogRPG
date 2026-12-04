@@ -136,7 +136,7 @@ func _confirm_bicycle(result:Dictionary) -> void:
         var kind:=str(row.get("connection",""))
         walk_only=walk_only or kind=="全程步行建议"
         pickup=pickup or kind=="步行接驳"
-        if kind.is_empty(): kind="骑行" if row.get("mode","")=="bicycling" else "步行"
+        if kind in ["","推行接驳","步行接驳"]: kind="骑行" if row.get("mode","")=="bicycling" else "步行"
         lines.append("%s · %d 米  |  %s → %s" % [kind,int(row.get("meters",0)),str(row.get("start","")),str(row.get("end",""))])
     if walk_only: lines.append("未找到明显省时的骑行组合；标为「全程步行建议」的段落不会显示为骑行。")
     if pickup: lines.append("此方案需在骑行起点取车或在骑行终点还车，程序未核实车辆是否可用。")

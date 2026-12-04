@@ -32,6 +32,7 @@ def test_two_connectors_longer_than_previous_cap():
     assert legs[0]["meters"]>400 and legs[2]["meters"]>200
     assert [[p["osm_node"] for p in item["plan"]["waypoints"]] for item in legs]==[[1,2],[2,3],[3,4]]
     assert legs[0]["connection"]=="推行接驳"
+    assert [item["name"] for item in legs[1]["plan"]["stops"]]==["骑行起点","骑行终点"]
 
 
 def test_steps_walk_then_pick_up_never_push():
