@@ -798,8 +798,12 @@ export class ChunkRenderer {
                     c = groundColor(ctx, gk[gi], mx, relief?groundRow:my, gi);
                     if (gh[gi] > 6)
                         c = SHADOWED[c];
-                    if(relief?.lighting[o]===1) c=LIGHTER[c];
-                    if(relief?.lighting[o]===-1) c=DARKER[c];
+                    const tone=relief?.lighting[o]??0;
+                    // Keep rivers, pools and ocean the original color.
+                    if(!isWater(gk[gi]) && gk[gi]!==31){
+                        if(tone>0) c=tone===2?LIGHTER[LIGHTER[c]]:LIGHTER[c];
+                        if(tone<0) c=tone===-2?DARKER[DARKER[c]]:DARKER[c];
+                    }
                 }
                 else if (who === -2) {
                     c = col[i];

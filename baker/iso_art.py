@@ -181,7 +181,7 @@ def _write_map(plan,osm,duration,city,path,route,project,base,front,
         points=[[px,py,0.0],[px,py,duration]]
     else:
         points=[[*project((p["lon"],p["lat"])),p["m"]/divisor*duration] for p in plan["waypoints"]]
-    if terrain and len(points)>1:
+    if terrain and len(points)>1 and (events or len(route)>1):
         from .zero_key import meters
         src=[route[i] for i,_ in timed] if events else route
         projected=[]

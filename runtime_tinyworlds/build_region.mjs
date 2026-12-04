@@ -22,7 +22,7 @@ const lon0=(west+east)/2,lat0=(south+north)/2;
 const oceans=job.water.filter(w=>w.ocean && w.area);
 const reliefGrid=job.elevation&&Math.max(...job.elevation.meters)-Math.min(...job.elevation.meters)>=8 ? job.elevation : null;
 const init=makeProjection(makeGeo(lon0,lat0,0,.5));
-const initRelief=reliefGrid&&makeRelief(reliefGrid,init,oceans);
+const initRelief=reliefGrid&&makeRelief(reliefGrid,init,oceans,{visual:false});
 const groundPoint=(p, proj, t)=>{
   const [x,y]=proj.toMap(...p);
   return [x,y-(t?proj.rise(t.point(...p)):0)];
@@ -37,7 +37,9 @@ const zoomFit=Math.min(targetZoom,1220/Math.max(1,bx-ax),675/Math.max(1,by-ay));
 const geo=makeGeo(lon0,lat0,0,.5*zoomFit);
 const proj=makeProjection(geo);
 const relief=reliefGrid&&makeRelief(reliefGrid,proj,oceans);
-const route=job.route.map(p=>groundPoint(p,proj,relief));
+// Frame with physical elevations for repeatable side-by-side camera comparison.
+const framingRelief=reliefGrid&&makeRelief(reliefGrid,proj,oceans,{visual:false});
+const route=job.route.map(p=>groundPoint(p,proj,framingRelief));
 const [xx0,xx1]=limits(route,0),[yy0,yy1]=limits(route,1);
 const rect={x0:Math.round((xx0+xx1-W)/2),y0:Math.round((yy0+yy1-H)/2-14),w:W,h:H};
 if(composed){
@@ -199,5 +201,5 @@ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
 if(visible<2000)throw Error("No useful Tinyworlds pixels");
 fs.writeFileSync(path.join(out,"ground.rgba"),Buffer.from(ground.buffer));
 fs.writeFileSync(path.join(out,"front.rgba"),Buffer.from(front.buffer));
-fs.writeFileSync(path.join(out,"scene.json"),JSON.stringify({geo,rect,buildings:scene.vol.count,height_counts:heightCounts,terrain:relief?{datum:relief.datum,min:relief.min,max:relief.max,spread:relief.max-relief.min}:null,
+fs.writeFileSync(path.join(out,"scene.json"),JSON.stringify({geo,rect,buildings:scene.vol.count,height_counts:heightCounts,terrain:relief?{datum:relief.datum,min:relief.min,max:relief.max,spread:relief.spread,visual_scale:relief.scale,max_extra_m:relief.maxExtraMeters}:null,
  pipeline:"Tinyworlds ChunkRenderer / upstream 0d48a72688875b9642dca48ea63405f0704e40de"}));

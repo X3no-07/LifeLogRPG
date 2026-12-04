@@ -206,7 +206,8 @@ def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,
                 x,y=_map_point(*pos,geo)
                 if terrain_meta:
                     z=0 if ocean_at is not None and contains_xy(ocean_at,*pos) else max(0,elevation_at(terrain,*pos)-terrain_meta["datum"])
-                    y-=z*geo["kz"]
+                    extra=min(terrain_meta.get("max_extra_m",0),z*(terrain_meta.get("visual_scale",1)-1))
+                    y-=(z+extra)*geo["kz"]
                 return x-rect["x0"],y-rect["y0"]
             ground=Image.frombytes("RGBA",(WIDTH,HEIGHT),(d/"ground.rgba").read_bytes())
             front=Image.frombytes("RGBA",(WIDTH,HEIGHT),(d/"front.rgba").read_bytes())

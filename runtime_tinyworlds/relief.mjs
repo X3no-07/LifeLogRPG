@@ -1,10 +1,18 @@
 /** Relief sampler and depth-resolved projection of Tinyworlds classified ground. */
 import { fillPolygon } from "./upstream/render/raster.js";
 
-export function makeRelief(grid, proj, oceans=[]) {
+// Render high-relief landscapes more legibly without changing the measured DEM.
+// Suppress texture-scale exaggeration on flatland and cap extra rise on very high ranges.
+export const MAX_EXTRA_METERS=75;
+export function visualScale(spread) {
+  return 1 + .45*Math.max(0,Math.min(1,(spread-14)/84));
+}
+export function makeRelief(grid, proj, oceans=[], {visual=true}={}) {
   const { bbox:[w,s,e,n],cols,rows,meters:h }=grid;
   const min=Math.min(...h),max=Math.max(...h);
   const datum=oceans.length?0:min;
+  const spread=max-min, scale=visual?visualScale(spread):1;
+  const lift=z=>z+Math.min(MAX_EXTRA_METERS,z*(scale-1));
   const insideRing=(x,y,r)=>{
     let inside=false;
     for(let i=0,k=r.length-1;i<r.length;k=i++){
@@ -13,7 +21,7 @@ export function makeRelief(grid, proj, oceans=[]) {
     }
     return inside;
   };
-  const height=(lon,lat)=>{
+  const realHeight=(lon,lat)=>{
     const u=Math.max(0,Math.min(cols-1,(lon-w)/(e-w)*(cols-1)));
     const v=Math.max(0,Math.min(rows-1,(n-lat)/(n-s)*(rows-1)));
     const x=Math.min(cols-2,Math.floor(u)), y=Math.min(rows-2,Math.floor(v));
@@ -21,9 +29,13 @@ export function makeRelief(grid, proj, oceans=[]) {
     const z=(h[i]*(1-a)+h[i+1]*a)*(1-b)+(h[i+cols]*(1-a)+h[i+cols+1]*a)*b;
     return Math.max(0,z-datum);
   };
+  const height=(lon,lat)=>lift(realHeight(lon,lat));
   const point=(lon,lat)=>oceans.some(p=>insideRing(lon,lat,p.nodes)&&!p.holes.some(r=>insideRing(lon,lat,r)))?0:height(lon,lat);
   const matches=(lon,lat)=>lon>=w&&lon<=e&&lat>=s&&lat<=n;
-  return {height,point,matches,min,max,datum,extra:Math.ceil(proj.rise(Math.max(0,max-datum)))+2};
+  // Project a fixed ~24 m slope probe toward the light at every camera zoom.
+  const sunDX=proj.geo.k*25, sunDY=-proj.geo.k*12;
+  return {height,point,realHeight,matches,min,max,datum,scale,spread,sunDX,sunDY,
+          maxExtraMeters:MAX_EXTRA_METERS,extra:Math.ceil(proj.rise(lift(Math.max(0,max-datum))))+2};
 }
 
 export function groundRelief(renderer, job, terrain, oceanArrays) {
@@ -54,10 +66,12 @@ export function groundRelief(renderer, job, terrain, oceanArrays) {
       const a=Math.max(y0,wasInside&&dst>prevY?Math.min(prevY+1,dst):dst);
       const b=Math.min(y0+h-1,dst);
       if(a<=b){
-        // Fake no elevations: lighting only follows the slope of the same DEM.
-        const [ox,oy]=mapToLonLat(x+7,y-5);
-        const directional=ocean[i]?0:z-terrain.height(ox,oy);
-        const tone=directional>2.5?-1:directional<-2.5?1:0;
+        // Opposing slopes receive graded shade even where surface covers are uniform.
+        // Use actual slope; the illustrative vertical scale does not change the lighting data.
+        const [ox,oy]=mapToLonLat(x+terrain.sunDX,y+terrain.sunDY);
+        const directional=ocean[i]?0:terrain.realHeight(lon,lat)-terrain.realHeight(ox,oy);
+        const strength=terrain.spread<18?0:Math.abs(directional)>=5?2:Math.abs(directional)>=1.7?1:0;
+        const tone=directional>0?-strength:strength;
         for(let yy=a;yy<=b;yy++){
           const j=(yy-y0)*w+x-x0;
           lookup[j]=i;lighting[j]=tone;
