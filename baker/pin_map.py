@@ -50,11 +50,8 @@ def get_pin_map(city, cached, output_dir, request):
     data,building_release=augment(data,city,cached.parent,map_path=cached)
     view_only=request.get("action")=="local_map"
     if not view_only and not data.get("roads"): raise ValueError("这片离线地图没有道路，无法选点。")
-    from .water_repair import cached_water
-    supplement=cached_water(cached)
-    if supplement:
-        complete={p["osm_relation"] for p in supplement}
-        data["water"]=[p for p in data["water"] if p.get("osm_relation") not in complete]+supplement
+    from .water_repair import mapped_piers, with_cached_surfaces
+    data,_,has_ocean=with_cached_surfaces(data,cached,bounds)
     size=(1040, min(1000,max(650,round(1040*(n-s)/((e-w)*math.cos(math.radians((s+n)/2)))))))
     width,height=size
     def project(lon,lat): return ((lon-w)/(e-w)*width,(n-lat)/(n-s)*height)
@@ -66,8 +63,21 @@ def get_pin_map(city, cached, output_dir, request):
     for f in data.get("water",[]):
         q=way(f)
         if len(q)<2: continue
-        if q[0]==q[-1] and len(q)>3: draw.polygon(q,fill="#2d5368")
+        if q[0]==q[-1] and len(q)>3:
+            if f.get("holes"):
+                mask=Image.new("1",size)
+                md=ImageDraw.Draw(mask)
+                md.polygon(q,fill=1)
+                for hole in f["holes"]:
+                    md.polygon([project(*p) for p in hole],fill=0)
+                pic.paste("#2d5368",(0,0,width,height),mask)
+            else:
+                draw.polygon(q,fill="#2d5368")
         else: draw.line(q,fill="#2d5368",width=4)
+    for pier in mapped_piers(xml):
+        q=way(pier)
+        if pier["area"]: draw.polygon(q,fill="#738782")
+        else: draw.line(q,fill="#738782",width=3)
     for f in data.get("buildings",[]):
         q=way(f)
         if len(q)>2: draw.polygon(q,fill="#3f5356")
@@ -103,5 +113,5 @@ def get_pin_map(city, cached, output_dir, request):
         view_only and type(x) in (int,float) and type(y) in (int,float) and w<=x<=e and s<=y<=n
         and isinstance(label,str) and label.strip()) else {}
     return {"map_path":str(out),"bbox":list(bounds),"building_release":building_release,
-            "preview_only":view_only,"focus":focus,
+            "overture_ocean":has_ocean,"preview_only":view_only,"focus":focus,
             "labels":[[name,x/width,y/height,cat] for name,x,y,cat in labels]}

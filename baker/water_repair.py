@@ -100,3 +100,33 @@ def complete_water(map_file, raw, progress, fetch):
             _atomic(_path(map_file),gzip.compress(output,compresslevel=5,mtime=0))
             return len(areas)
     return len(original)
+
+
+def with_cached_surfaces(osm, map_file, bounds):
+    """Shared water input for the local preview and the Tinyworlds renderer."""
+    from .overture_ocean import load
+    repaired=cached_water(map_file)
+    complete={f["osm_relation"] for f in repaired}
+    ocean=load(map_file,bounds)
+    seas=ocean["areas"] if ocean else []
+    water=[f for f in osm.get("water",[]) if f.get("osm_relation") not in complete]
+    return {**osm,"water":[*water,*repaired,*seas]},complete,bool(seas)
+
+
+def mapped_piers(root):
+    """Draw surveyed decks separately from water; never make them routable."""
+    if not isinstance(root,ET.Element):
+        root=ET.fromstring(root)
+    ways=[w for w in root.iter("way") if w.find("tag[@k='man_made'][@v='pier']") is not None]
+    if not ways:
+        return []
+    refs={n.get("ref") for w in ways for n in w.findall("nd")}
+    nodes={n.get("id"):(float(n.get("lon")),float(n.get("lat")))
+           for n in root.iter("node") if n.get("id") in refs}
+    out=[]
+    for w in ways:
+        ids=[nd.get("ref") for nd in w.findall("nd")]
+        if len(ids)<2 or any(n not in nodes for n in ids):
+            continue
+        out.append({"nodes":[nodes[n] for n in ids],"area":len(ids)>=4 and ids[0]==ids[-1]})
+    return out

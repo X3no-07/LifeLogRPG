@@ -43,6 +43,7 @@ var height_layer: String
 var height_summary := ""
 var showcase_style := false
 var surface_profile := ""
+var overture_ocean := false
 var meters: int
 var back_button: Button
 var points: Array = []
@@ -112,6 +113,7 @@ func _load_route() -> void:
         var missing:=int(height_counts.get("illustrative",0))+int(height_counts.get("default",0))
         height_summary="高度/层数标注 %d · 缺失 %d（示意）" % [tagged,missing]
     surface_profile=str(payload.get("surface_profile",""))
+    overture_ocean=bool(payload.get("overture_ocean",false))
     showcase_style=surface_profile in ["jining-showcase","regional-esa","regional-osm"]
     meters=int(payload["meters"])
     mask = _read_image(folder.path_join("iso-front.png"))
@@ -358,7 +360,7 @@ func _draw() -> void:
     draw_style_box(_pill(Color("#11242d")),Rect2(24,695,1232,71))
     draw_string(font,Vector2(995,732),"%05.1f / %.1f 秒" % [playback.current_time,duration],HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color.WHITE)
     var attribution := "地图数据 © OpenStreetMap contributors · 离线生成"
-    if not building_release.is_empty() or art_source in ["tinyworlds-regional-original","tinyworlds-westlake-original"]:
+    if overture_ocean or not building_release.is_empty() or art_source in ["tinyworlds-regional-original","tinyworlds-westlake-original"]:
         attribution = "© OpenStreetMap contributors · Overture Maps Foundation"
     if not height_layer.is_empty(): attribution += " · CNBH-10m 楼高估算"
     if surface_profile=="jining-showcase":
@@ -366,7 +368,7 @@ func _draw() -> void:
     elif surface_profile=="regional-esa":
         attribution += " · ESA WorldCover 2021 · Tinyworlds"
     elif surface_profile=="regional-osm":
-        attribution += " · 仅 OSM 地表 · Tinyworlds"
+        attribution += " · OSM 地表 · Tinyworlds" if overture_ocean else " · 仅 OSM 地表 · Tinyworlds"
     elif art_source.begins_with("tinyworlds-"): attribution += " · Tinyworlds 原画"
     if not height_summary.is_empty(): attribution += " · "+height_summary
     draw_string(font,Vector2(316,751),attribution,HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#aec2c5"))

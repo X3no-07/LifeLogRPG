@@ -65,9 +65,10 @@ def _connection():
         raise
 
 
-def _validated_urls(rows, release):
+def _validated_urls(rows, release, *, water=False):
     links = []
-    prefix = f"/release/{release}/theme=buildings/type=building/"
+    layer = "theme=base/type=water" if water else "theme=buildings/type=building"
+    prefix = f"/release/{release}/{layer}/"
     for (url,) in rows:
         if not isinstance(url, str):
             raise ValueError("Overture 目录缺少建筑数据链接。")

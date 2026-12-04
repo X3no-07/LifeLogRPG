@@ -63,7 +63,7 @@ function addPoly(holder,rings) {
 const G={land:1,industrial:3,construction:5,crop:7,scrub:10,wetland:11,park:12,cemetery:13,
  forest:14,wood:14,lawn:15,grass:15,grassland:15,meadow:15,garden:16,sand:17,pitch:22,playground:27,
  housing:46,campus:47,shopfront:48,court:24,court_green:25,athletics:26,athletics_infield:49,
- pedestrian:28,plaza:28,parking:29,lake:30,swimming_pool:31,path:33,rail:34,service:35,road:36,major:37,highway:38};
+ pedestrian:28,plaza:28,parking:29,lake:30,swimming_pool:31,pier:32,path:33,rail:34,service:35,road:36,major:37,highway:38};
 const knownBox=[[west,south],[east,south],[east,north],[west,north],[west,south]];
 addPoly(sink,[knownBox]);groundKinds.push(G.land);
 for(const f of job.green) {
@@ -76,6 +76,10 @@ for(const f of job.surfaces??[]) {
 for(const f of job.water) {
   if(f.area) {if(addPoly(sink,[f.nodes,...f.holes]))groundKinds.push(G[f.kind]??G.lake);}
   else if(f.nodes.length>=2) lines.add(f.nodes.flatMap(pt),f.nodes.length,G.lake,f.width??4,0);
+}
+for(const pier of job.piers??[]) {
+  if(pier.area) {if(addPoly(sink,[pier.nodes])) groundKinds.push(G.pier);}
+  else if(pier.nodes.length>=2) lines.add(pier.nodes.flatMap(pt),pier.nodes.length,G.pier,3.5,0);
 }
 function street(type) {
   if(type==="rail"||type==="tram")return [G.rail,3.4];

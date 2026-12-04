@@ -1710,8 +1710,10 @@ func show_local_map(data:Dictionary) -> void:
         return
     var focus: Dictionary=data.get("focus",{})
     _local_map_caption.text=str(focus.get("name","")) if not focus.is_empty() else "当前下载的地图范围"
-    if not str(data.get("building_release","")).is_empty():
-        _local_map_caption.text+=" · 补充建筑 © Overture Maps Foundation"
+    var layers: Array[String]=[]
+    if not str(data.get("building_release","")).is_empty(): layers.append("建筑")
+    if bool(data.get("overture_ocean",false)): layers.append("海面")
+    if not layers.is_empty(): _local_map_caption.text+=" · "+"、".join(layers)+" © Overture Maps Foundation"
     show_status("")
     _local_map_popup.popup_centered(Vector2i(751,543))
     if not focus.is_empty():
@@ -2101,6 +2103,8 @@ func install_region_result(entry:Dictionary,cached:bool,landcover:String="osm") 
     var surface_note:="卫星地表已缓存" if landcover=="worldcover" else "地表仅用 OSM 标注"
     if entry.has("overture_release"):
         surface_note+=" · Overture 已核对，新增 %d 个轮廓" % int(entry.get("overture_buildings",0))
+    if int(entry.get("ocean_areas",0))>0: surface_note+=" · 海面已缓存"
+    elif entry.get("ocean_status")=="unavailable": surface_note+=" · 海面数据未取到，可重新下载"
     show_status(("%s · 已可离线用 · %.2f MB 路网和地物 · %d 条道路 / %d 个建筑要素 · %s" % [
         "已复用缓存" if cached else "地图下载完成",float(entry.get("bytes",0))/1048576.0,
         int(counts.get("roads",0)),int(counts.get("buildings",0)),surface_note]))

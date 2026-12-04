@@ -94,8 +94,11 @@ def local_features(osm, xml=None, *, infer_missing_heights=False):
            "roof_height":_osm_metres(tags.get("roof:height")),"facade_color":tags.get("building:colour"),
            "facade_material":tags.get("building:material"),"roof_color":tags.get("roof:colour")})
     trees=[]
+    piers=[]
     if xml:
         root=ET.fromstring(xml)
+        from .water_repair import mapped_piers
+        piers=mapped_piers(root)
         all_nodes={n.get("id"):(float(n.get("lon")),float(n.get("lat"))) for n in root.iter("node")}
         for n in root.iter("node"):
             if n.find("tag[@k='natural'][@v='tree']") is not None:trees.append(all_nodes[n.get("id")])
@@ -109,7 +112,7 @@ def local_features(osm, xml=None, *, infer_missing_heights=False):
                 path=[all_nodes[n.get("ref")] for n in w.iter("nd") if n.get("ref") in all_nodes]
                 if len(path)>=4 and path[0]==path[-1]:
                     green.append({"nodes":path,"kind":"crop" if veg=="farmland" else veg})
-    return {"green":green,"water":water,"roads":roads,"buildings":buildings,"trees":trees}
+    return {"green":green,"water":water,"roads":roads,"buildings":buildings,"trees":trees,"piers":piers}
 
 
 def _clip_band(base,front,pts,scale,radius):
@@ -150,13 +153,11 @@ def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,
         raise ValueError("路线出了已下载范围，请调整路线或另下载附近地区。")
     xml=_read_osm(Path(entry["map_path"]))
     allow_water_fallback = False
+    ocean=False
     if not showcase_baseline:
-        from .water_repair import cached_water, incomplete_ids
-        repaired=cached_water(Path(entry["map_path"]))
-        seen={f["osm_relation"] for f in repaired}
+        from .water_repair import incomplete_ids, with_cached_surfaces
+        osm,seen,ocean=with_cached_surfaces(osm,Path(entry["map_path"]),bounds)
         allow_water_fallback=bool(set(incomplete_ids(xml.encode() if isinstance(xml,str) else xml))-seen)
-        if repaired:
-            osm={**osm,"water":[f for f in osm.get("water",[]) if f.get("osm_relation") not in seen]+repaired}
     use_height_estimates = str(entry.get("id", "")).startswith("pack-") and not showcase_baseline
     features=local_features(osm,xml,infer_missing_heights=use_height_estimates)
     try:
@@ -180,6 +181,7 @@ def make_frame(route,osm,entry,buffer_m=0,*,return_meta=False,use_prepared=True,
                               creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
             if r.returncode:raise ValueError("Tinyworlds 未能画出该区，请缩短路线或重新下载。")
             out=json.loads((d/"scene.json").read_text(encoding="utf-8"))
+            out["overture_ocean"]=ocean
             geo,rect=out["geo"],out["rect"]
             def project(pos):
                 x,y=_map_point(*pos,geo)

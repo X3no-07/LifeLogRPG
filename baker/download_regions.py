@@ -50,6 +50,7 @@ way["building"]{b};
 way["building:part"]{b};
 way["natural"]{b};
 way["waterway"]{b};
+way["man_made"="pier"]{b};
 way["landuse"]{b};
 way["leisure"]{b};
 way["railway"]{b};
@@ -141,6 +142,7 @@ def validate_snapshot(raw,bounds):
             count["buildings"]+=1
             count["heights"]+=int(bool(t.get("height") or t.get("building:levels")))
         if "waterway" in t or t.get("natural")=="water":count["water"]+=1
+        if t.get("natural") in ("coastline","bay") or t.get("place")=="sea":count["coast"]+=1
         if "leisure" in t or "landuse" in t or t.get("natural") in ("tree","wood","scrub","grassland","wetland"):count["green"]+=1
         if t.get("route") in ("bus","subway","train"):count["transit"]+=1
         for key in ("user","uid","timestamp","changeset"):
@@ -208,7 +210,7 @@ def _overture_status(map_file, xml, bounds, progress, fetch):
     return summary(data,len(packed))
 
 
-def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None,overture_fetch=None):
+def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None,overture_fetch=None,ocean_fetch=None):
     name=request.get("area_name","")
     if not isinstance(name,str) or not LABEL.fullmatch(name.strip()):
         raise ValueError("请给地图取一个 2–22 字的本地名称。")
@@ -221,6 +223,16 @@ def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None,over
     filename=root/"regions"/(ident+".osm.gz")
     regions=_catalog(root)
     from .water_repair import complete_water, fetch_relation
+    def ocean_status(path, release, stats):
+        # Test callers supplying a snapshot never touch the network by default.
+        if fetch is not None and ocean_fetch is None:
+            return {}
+        if not stats.get("coast") and ocean_fetch is None:
+            return {}
+        from .overture_ocean import install as install_ocean
+        if ocean_fetch is None:
+            return install_ocean(path,bounds,release,progress)
+        return install_ocean(path,bounds,release,progress,fetch=ocean_fetch)
     if water_fetch is None and fetch is None:
         water_fetch=fetch_relation
     if terrain_fetch is None and fetch is None:
@@ -232,8 +244,9 @@ def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None,over
         if entry.get("id")==ident and filename.is_file():
             with gzip.open(filename,"rb") as f:
                 xml=f.read(MAX_XML+1)
-            xml,_=validate_snapshot(xml,bounds)
+            xml,stats=validate_snapshot(xml,bounds)
             overture=_overture_status(filename,xml,bounds,progress,overture_fetch)
+            overture.update(ocean_status(filename,overture["overture_release"],stats))
             if any(entry.get(k)!=v for k,v in overture.items()):
                 entry.update(overture)
                 _atomic(root/"regions.json",json.dumps({"regions":regions},ensure_ascii=False,separators=(",",":")).encode())
@@ -265,6 +278,7 @@ def install(request,progress,fetch=None,terrain_fetch=None,water_fetch=None,over
     xml,stats=validate_snapshot(raw,bounds)
     packed=gzip.compress(xml,compresslevel=5,mtime=0)
     overture=_overture_status(filename,xml,bounds,progress,overture_fetch)
+    overture.update(ocean_status(filename,overture["overture_release"],stats))
     progress("save_region")
     _atomic(filename,packed)
     entry={"city":name,"title":name+" · 已下载","id":ident,"bbox":list(bounds),"bytes":len(packed),

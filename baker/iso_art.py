@@ -13,16 +13,18 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
         frame=None if buffer_m else prepared_frame(route,downloaded_region)
         prepared=frame is not None
         height_counts=None
+        overture_ocean=False
         if not prepared:
             frame, meta = make_frame(route,osm,downloaded_region,buffer_m,use_prepared=False,return_meta=True)
             height_counts=meta.get("height_counts")
+            overture_ocean=bool(meta.get("overture_ocean"))
         source="tinyworlds-jining-showcase" if prepared else "tinyworlds-downloaded-original"
         surface_profile=("jining-showcase" if downloaded_region.get("id")=="jining-schools" else
                          ("regional-esa" if has_satellite_layer(downloaded_region) else "regional-osm"))
         return _write_map(plan,osm,duration,city,path,route,frame.project,frame.ground,frame.foreground,
             building_release,events,locked_events,art_source=source,
             vertical_pixels_per_metre=frame.vertical_pixels_per_metre,surface_profile=surface_profile,
-            height_counts=height_counts)
+            height_counts=height_counts,overture_ocean=overture_ocean)
     if not buffer_m:
         from .westlake_art import open_frame, open_region_frame
         frame = open_frame(route) if city == "杭州" else None
@@ -159,7 +161,7 @@ def render(plan,osm,duration,city,path,*,building_release="",buffer_m=0,events=(
 
 
 def _write_map(plan,osm,duration,city,path,route,project,base,front,
-               building_release,events,locked_events,art_source="procedural",vertical_pixels_per_metre=0.0,surface_profile="",height_counts=None):
+               building_release,events,locked_events,art_source="procedural",vertical_pixels_per_metre=0.0,surface_profile="",height_counts=None,overture_ocean=False):
     final=base.copy()
     if art_source == "procedural":
         final.paste(front,mask=front.getchannel("A"))
@@ -173,7 +175,7 @@ def _write_map(plan,osm,duration,city,path,route,project,base,front,
         points=[[*project(route[i]),t] for i,t in timed]
     else:
         points=[[*project((p["lon"],p["lat"])),p["m"]/divisor*duration] for p in plan["waypoints"]]
-    payload=dict(w=base.width,h=base.height,city=city,art_source=art_source,surface_profile=surface_profile,
+    payload=dict(w=base.width,h=base.height,city=city,art_source=art_source,surface_profile=surface_profile,overture_ocean=overture_ocean,
         vertical_pixels_per_metre=vertical_pixels_per_metre,meters=plan["total_m"],duration=duration,building_release=building_release,height_layer=osm.get("height_layer",""),
         points=points,
         stops=[[s["name"],*project((next(p for p in plan["waypoints"] if p["osm_node"]==s["route_node"] and abs(p["m"]-s["arrival_m"])<.01)["lon"],
