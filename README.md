@@ -2,6 +2,14 @@
 
 把日记里的真实路线变成可回放的 Tinyworlds 斜视像素地图。不用 API Key。
 
+> Turn your real diary and real routes into a 30-second GBA-style pixel replay — with characters, dialogue, transfers, weather, and a face you can make your own. Watch it, pause it, replay it anytime.
+
+▶ [在线试玩：打开就能看，不用下载](https://muse.ai/s/lifelogrpg-shi-wan-rxd6oxcxehuxnxp7/2MYxDDq29eTn5MM4SYuFaq3iCYIPiiw77LI3sdbytIU) — 4 条真实路线：济宁、故宫、杭州、海大崂山。
+
+| 晴天 | 雨天 |
+| ---- | ---- |
+| ![晴天回放](https://raw.githubusercontent.com/X3no-07/LifeLogRPG/weather-system/assets/weather/sunny-tw3.gif) | ![雨天回放](https://raw.githubusercontent.com/X3no-07/LifeLogRPG/weather-system/assets/weather/rainy-tw3.gif) |
+
 ## 快速体验
 
 1. 把 Windows 便携包完整解压到新文件夹，双击 `LifeLogRPG.exe`。不要只复制 EXE，旁边的 `runtime/` 提供绘图和地图组件。
