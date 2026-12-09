@@ -48,6 +48,7 @@ godot --headless --path . --editor --import --quit
 ## 项目文档
 
 - [项目全貌与功能状态](docs/PROJECT_OVERVIEW.md)：目标、数据流和当前能力。
+- [仓库结构](docs/REPOSITORY_STRUCTURE.md)、[测试与验收](docs/TESTING.md)：目录用途、历史内容和实际测试入口。
 - [仓库检查与验证结果](docs/REPOSITORY_REVIEW.md)：问题、证据和未验证项。
 - [后续修复计划](docs/ROADMAP.md)：优先级与验收条件。
 - [分支和历史方案](docs/BRANCHES.md)：与主线的关系及保留原因。
