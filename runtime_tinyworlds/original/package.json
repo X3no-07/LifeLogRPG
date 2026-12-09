@@ -3,6 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": {"node": ">=22.15"},
-  "dependencies": {"@duckdb/node-api": "2.0.0-r.1"}
+  "engines": {
+    "node": ">=22.15"
+  },
+  "dependencies": {
+    "@duckdb/node-api": "2.0.0-r.1",
+    "polygon-clipping": "0.15.7"
+  }
 }
