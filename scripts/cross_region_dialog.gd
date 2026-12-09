@@ -41,8 +41,7 @@ func _ready() -> void:
     ok_button_text="生成回放"
     cancel_button_text="返回"
     min_size=Vector2i(680,435)
-    var style_font:=SystemFont.new()
-    style_font.font_names=PackedStringArray(["Microsoft YaHei UI","Noto Sans CJK SC","Segoe UI"])
+    var style_font:Font=preload("res://scripts/ui_fonts.gd").for_display()
     var dialog_theme:=Theme.new()
     dialog_theme.default_font=style_font
     dialog_theme.default_font_size=17

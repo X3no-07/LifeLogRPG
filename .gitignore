@@ -79,3 +79,7 @@ venv/
 *.parquet
 *.sqlite*
 *.db
+
+# Web build downloads the pinned OFL font; do not vendor generated binaries.
+/assets/fonts/NotoSansSC-Regular.otf
+/assets/fonts/NotoSansSC-Regular.otf.import

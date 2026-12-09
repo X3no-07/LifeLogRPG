@@ -63,7 +63,7 @@ var elapsed := 0.0
 var obscured_frames := 0
 var total_frames := 0
 var overs: Array[Vector2] = []
-var font: SystemFont
+var font: Font
 var canvas: CanvasLayer
 var slider: HSlider
 var pause_button: Button
@@ -76,8 +76,7 @@ var _map_view_offset := Vector2.ZERO
 
 func _ready() -> void:
     texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-    font = SystemFont.new()
-    font.font_names = PackedStringArray(["Microsoft YaHei UI", "Noto Sans CJK SC","Noto Sans CJK JP","Segoe UI","DejaVu Sans"])
+    font = preload("res://scripts/ui_fonts.gd").for_display()
     playback = Timeline.new()
     add_child(playback)
     player = Walker.new()

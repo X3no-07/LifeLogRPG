@@ -13,7 +13,7 @@ var _controls_layer: CanvasLayer
 var replay_path: String
 var duration: float
 var legs: Array
-var font: SystemFont
+var font: Font
 var clock: Node
 var stage := -1
 var map_replay: Node
@@ -30,8 +30,7 @@ func _ready() -> void:
     legs=payload["legs"]
     _events=payload.get("events",[])
     duration=float(payload["duration"])
-    font=SystemFont.new()
-    font.font_names=PackedStringArray(["Microsoft YaHei UI","Noto Sans CJK SC","Noto Sans CJK JP","Segoe UI"])
+    font=preload("res://scripts/ui_fonts.gd").for_display()
     clock=CLOCK.new()
     add_child(clock)
     clock.setup(duration,0.25,8.0,1.0)

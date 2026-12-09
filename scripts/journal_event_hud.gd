@@ -16,8 +16,7 @@ func _ready() -> void:
     style.content_margin_right=18
     style.content_margin_top=11
     style.content_margin_bottom=12
-    var font:=SystemFont.new()
-    font.font_names=PackedStringArray(["Microsoft YaHei UI","Noto Sans CJK SC","Noto Sans CJK JP","Segoe UI"])
+    var font:Font=preload("res://scripts/ui_fonts.gd").for_display()
     _panel=PanelContainer.new()
     _panel.mouse_filter=Control.MOUSE_FILTER_IGNORE
     _panel.add_theme_stylebox_override("panel",style)

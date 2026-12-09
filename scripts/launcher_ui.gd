@@ -173,6 +173,8 @@ func _ready() -> void:
     _apply_palette()
     set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     var app_theme := Theme.new()
+    if OS.has_feature("web"):
+        app_theme.default_font = preload("res://scripts/ui_fonts.gd").for_display()
     app_theme.default_font_size = 16
     app_theme.set_color("font_color", "Label", WHITE)
     theme = app_theme
@@ -1878,14 +1880,14 @@ func _build_place_search(parent: VBoxContainer) -> void:
     _region_scope_field.max_length=32
     _region_scope_field.custom_minimum_size.x=120
     _region_scope_field.placeholder_text="城市或区"
-    _region_scope_field.tooltip_text="默认优先当前地图附近；输入城市或区名缩小范围，填「全国」取消。也可以在关键词前写城市，例如「青岛 万象城」。"
+    _region_scope_field.tooltip_text="默认优先当前地图附近；输入城市或区名缩小范围，填「全国」取消。也可以在关键词前写城市，例如「北京 故宫」。" if OS.has_feature("web") else "默认优先当前地图附近；输入城市或区名缩小范围，填「全国」取消。也可以在关键词前写城市，例如「青岛 万象城」。"
     _region_scope_field.text_submitted.connect(func(_q:String): _submit_region_search())
     _region_scope_field.text_changed.connect(func(_q:String): _reset_region_query())
     search.add_child(_region_scope_field)
     _region_search_query=LineEdit.new()
     _style_line_edit(_region_search_query)
     _region_search_query.max_length=80
-    _region_search_query.placeholder_text="关键词，例如 万象 或 青岛 万象城"
+    _region_search_query.placeholder_text="关键词，例如 北京 故宫" if OS.has_feature("web") else "关键词，例如 万象 或 青岛 万象城"
     _region_search_query.size_flags_horizontal=Control.SIZE_EXPAND_FILL
     _region_search_query.text_submitted.connect(func(_q:String): _submit_region_search())
     _region_search_query.text_changed.connect(func(_q:String): _reset_region_query())
@@ -2050,7 +2052,8 @@ func _build_region_downloader() -> void:
         if busy: cancel_requested.emit()
         _regions_popup.hide())
     heading.add_child(back)
-    var privacy:=_label("联网时只发搜索词和地图范围，不发日记。地图下载包含 OpenStreetMap 和 Overture 建筑；卫星地表来自 ESA。",13,MUTED)
+    var privacy_text:="网页版会将搜索词、路线日记和地图数据发送到服务器临时处理；地图与回放保存在浏览器中。请勿输入私人地点。" if OS.has_feature("web") else "联网时只发搜索词和地图范围，不发日记。地图下载包含 OpenStreetMap 和 Overture 建筑；卫星地表来自 ESA。"
+    var privacy:=_label(privacy_text,13,MUTED)
     privacy.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
     v.add_child(privacy)
     _build_place_search(v)
@@ -2251,6 +2254,7 @@ func install_region_result(entry:Dictionary,cached:bool,landcover:String="osm") 
     elif entry.get("elevation_status")=="unavailable": surface_note+=" · 海拔未取到，暂用平面"
     if int(entry.get("ocean_areas",0))>0: surface_note+=" · 海面已缓存"
     elif entry.get("ocean_status")=="unavailable": surface_note+=" · 海面数据未取到，可重新下载"
-    show_status(("%s · 已可离线用 · %.2f MB 路网和地物 · %d 条道路 / %d 个建筑要素 · %s" % [
-        "已复用缓存" if cached else "地图下载完成",float(entry.get("bytes",0))/1048576.0,
+    var ready_label:="已可在网页使用" if OS.has_feature("web") else "已可离线用"
+    show_status(("%s · %s · %.2f MB 路网和地物 · %d 条道路 / %d 个建筑要素 · %s" % [
+        "已复用缓存" if cached else "地图下载完成",ready_label,float(entry.get("bytes",0))/1048576.0,
         int(counts.get("roads",0)),int(counts.get("buildings",0)),surface_note]))
