@@ -1,25 +1,6 @@
-"""Install the reviewed Jining school names into the portable map registry."""
-import argparse
-import json
-from pathlib import Path
+"""Compatibility entry point; implementation lives under tools/examples/."""
+from pathlib import Path as _Path
+from runpy import run_path as _run_path
 
-
-def install(registry):
-    data=json.loads(registry.read_text(encoding="utf-8-sig"))
-    entry=next(entry for entry in data["regions"] if entry["id"]=="jining-schools")
-    full="济宁学院附属中学"
-    entry["example_aliases"]={
-        full+"总校（太白路）":"总校附近太白路",
-        full+"总校(太白路)":"总校附近太白路",
-        full+"总校":"总校附近太白路",
-        full+"红星校区":"红星校区附近府河西街",
-        full+"（红星校区）":"红星校区附近府河西街",
-        full+"(红星校区)":"红星校区附近府河西街",
-    }
-    registry.write_text(json.dumps(data,ensure_ascii=False),encoding="utf-8")
-
-
-if __name__=="__main__":
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("registry",type=Path)
-    install(parser.parse_args().registry)
+_exports = _run_path(str(_Path(__file__).resolve().parent / "examples" / _Path(__file__).name), run_name=__name__)
+globals().update({key: value for key, value in _exports.items() if not key.startswith("__")})

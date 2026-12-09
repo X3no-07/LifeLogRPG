@@ -1,6 +1,6 @@
 # 地图数据、示例与实验指南
 
-本文保留原 README 中的地图、示例与实验说明。除特别标注外，命令在仓库根目录执行。这里既有当前下载功能，也有需要额外准备数据的历史示例；无预置版本不包含示例地图。当前入口与最新验收状态请看[项目首页](../README.md)和[仓库检查](REPOSITORY_REVIEW.md)。
+本文保留原 README 中的地图、示例与实验说明。除特别标注外，命令在仓库根目录执行。这里既有当前下载功能，也有需要额外准备数据的历史示例；无预置版本不包含示例地图。原有 `tools/prepare_*.py` 和 `tools/install_jining_schools_pack.py` 路径继续可用。当前入口与最新验收状态请看[项目首页](../README.md)和[仓库检查](REPOSITORY_REVIEW.md)。
 
 ### 西湖原版像素美术
 
@@ -33,7 +33,7 @@ python tools/tinyworlds_regions/make_region.py PATH_TO_PIPELINE MY_ROUTE.json da
 随包地区可在 `runtime/data/regions/<地区文件名>.osm.gz` 同级附放 `<地区文件名>.overture-buildings.json.gz`。渲染时先保留 OSM 楼，再叠加去重后的 Overture 轮廓；旧的济宁数据路径继续兼容。CNBH-10m 仅作为无可信楼高时的 2020 年估算，不当作实测，不改变路线或地名索引。
 
 济宁两校区正式示例使用已有 1.08 公里公共道路样例、建筑补充数据和预绘 Tinyworlds 场景。OSM 的校园、住宅与商业地块、运动场类型用于地表，ESA WorldCover 2021 v200 分类用于绿地与树冠分布；树木、跑道内场及未标注的外观均为示意。CNBH-10m 为估算楼高。只对济宁示例启用这套调色、构图和固定字号标注。其他区域不受影响。
-可用 `tools/prepare_jining_showcase.py <runtime/data> <WorldCover局部分类GeoJSON>` 重建预绘资源。GeoJSON 由同范围 WorldCover WGS84 裁片经 `gdal_polygonize.py` 生成，字段为 `land_class`。只有路线一致才复用预绘图；不同路线可继续按相同地区图层渲染，路网和地点索引不读取美术图层。
+可用 `tools/examples/prepare_jining_showcase.py <runtime/data> <WorldCover局部分类GeoJSON>` 重建预绘资源。GeoJSON 由同范围 WorldCover WGS84 裁片经 `gdal_polygonize.py` 生成，字段为 `land_class`。只有路线一致才复用预绘图；不同路线可继续按相同地区图层渲染，路网和地点索引不读取美术图层。
 
 新版地区包默认用与济宁示例一致的街景画法：按 OSM 的绿地、校园和地块类型上色，保留细路线和固定字号的标注。下载同一区域时尝试读取 ESA WorldCover 2021 v200 的交叠分块（HTTP Range，下载上限 6 MiB；不是下载整块卫星 TIFF），只缓存小范围分类结果。没有卫星图层时保留 OSM 景物，不假造绿地；树木生成和缺失楼高的画法仍是示意。已经下载的地区可重选同一范围补地表，不会重下可用路网。西湖与济宁固定示例的预绘图不变。建筑补充只查询当前范围，仍不下载全国数据，也不下载 CNBH。
 
@@ -51,7 +51,7 @@ python tools/overture_region_buildings.py <已下载的地区.osm.gz> --release 
 
 ### 崂山校区校内示例
 
-运行 `python tools/prepare_laoshan_example.py --data data`，然后在启动器中选择「海大崂山校区 · 校内示例」并填入地区示例。路线是第二食堂到崂山校区图书馆，首次验证为 982 米。Windows 便携包使用同一脚本，`--data` 指向便携包下的 `runtime/data`，不会改动其他地图。
+运行 `python tools/examples/prepare_laoshan_example.py --data data`，然后在启动器中选择「海大崂山校区 · 校内示例」并填入地区示例。路线是第二食堂到崂山校区图书馆，首次验证为 982 米。Windows 便携包使用同一脚本，`--data` 指向便携包下的 `runtime/data`，不会改动其他地图。
 脚本只请求公开校园范围的 [OpenStreetMap](https://www.openstreetmap.org/copyright) 数据以及校园核心的 [ESA WorldCover 2021](https://zenodo.org/records/7254221) 地表分类，不要求 Key，不上传日记。下载完成后可离线生成；卫星图层不可用时使用 OSM 地表。开发时可传入 `--osm <校园原始 XML>` 和 `--no-satellite`。绿地中的单棵树、缺少标注的楼高及立面只是画法，不是实测位置或外观。
 
 ### 交通造型和对话人物
@@ -61,7 +61,7 @@ python tools/overture_region_buildings.py <已下载的地区.osm.gz> --release 
 
 四套 NPC 现已提供与主角共用的四向走路动画（每个方向三张不同姿势，按四帧循环、8 FPS）。回放里的对话 NPC 仍站着说话；走路帧并未接入跟随、进场或离场行为。可用 Godot 运行 `godot --path . --script res://tools/npc_walk_preview.gd` 检查全套走路帧。
 
-济宁两校区便携数据包可运行 `python tools/prepare_jining_school_aliases.py <runtime/data/regions.json>` 写入学校全名。确认路线时，两个校名对应附近真实公共道路点，不代表校门或校园内通行。
+济宁两校区便携数据包可运行 `python tools/examples/prepare_jining_school_aliases.py <runtime/data/regions.json>` 写入学校全名。确认路线时，两个校名对应附近真实公共道路点，不代表校门或校园内通行。
 
 ### 无预置 Windows 版
 
