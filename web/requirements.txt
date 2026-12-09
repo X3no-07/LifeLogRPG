@@ -1,0 +1,6 @@
+Pillow==13.0.0
+requests==2.34.2
+shapely==2.2.0
+duckdb==2.0.1
+fastapi==0.141.1
+uvicorn==0.52.1

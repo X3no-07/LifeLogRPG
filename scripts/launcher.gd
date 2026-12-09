@@ -2,12 +2,14 @@ extends "res://scripts/launcher_ui.gd"
 const TravelScene := preload("res://scripts/travel_replay.gd")
 const ReplayHistory := preload("res://scripts/replay_history.gd")
 const ReplayScene := preload("res://scenes/diary_replay.tscn")
+const WebWorker := preload("res://scripts/web_worker.gd")
 const START_WORKER := "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('baker.launcher_worker',run_name='__main__',alter_sys=True)"
 const BAKE_TIMEOUT_SECONDS := 180
 const BAKE_STAGES := {"place_lookup":"在线搜索地点","local_places":"读取本机地图地点","download_elevation":"正在下载地形海拔","download_landcover":"下载同一区域的 ESA 卫星地表","download_water":"补齐本区不完整的水面边界","download_overture":"下载并去重 Overture 建筑轮廓","download_ocean":"检查并裁切 Overture 海面","download":"下载所选地区路网和地图数据","download_backup":"主地图源不可用，正在尝试备用源","validate_download":"验证数据与统计图层","save_region":"保存离线地图包","map":"在离线地图里找景点、计算路线", "render":"绘制斜视像素地图"}
 var _replay_scene: Node
 var _job_dir := ""
 var _worker_pid := -1
+var _web_worker: Node
 var _worker_timer: Timer
 var _worker_started_msec := 0
 var _elapsed_seconds := -1
@@ -49,6 +51,11 @@ func _ready() -> void:
     _worker_timer.wait_time=.15
     _worker_timer.timeout.connect(_check_worker)
     add_child(_worker_timer)
+    if OS.has_feature("web"):
+        _web_worker = WebWorker.new()
+        add_child(_web_worker)
+        _web_worker.finished.connect(_finish_worker)
+        _web_worker.start_session()
 
 func _open_cross_region() -> void:
     if busy: return
@@ -250,6 +257,9 @@ func _job_status(message:String,error:bool=false) -> void:
 
 func _run_job(op:String, extra:Dictionary={}) -> void:
     if _worker_pid != -1: return
+    if OS.has_feature("web"):
+        _run_web_job(op, extra)
+        return
     _op=op
     var worker_root:=OS.get_executable_path().get_base_dir().path_join("runtime")
     var python:=worker_root.path_join("python/pythonw.exe")
@@ -297,7 +307,45 @@ func _run_job(op:String, extra:Dictionary={}) -> void:
     _worker_timer.start()
 
 
+func _run_web_job(op:String, extra:Dictionary={}) -> void:
+    if not is_instance_valid(_web_worker) or not _web_worker.available():
+        _job_status("试玩服务正在连接，请稍后重试。", true)
+        return
+    _op=op
+    var job_name := "%d-%d-%08x" % [int(Time.get_unix_time_from_system()), Time.get_ticks_usec(), randi()]
+    _job_dir = ProjectSettings.globalize_path("user://bakes/" + job_name).replace("\\", "/")
+    var output_dir := _job_dir.path_join("output")
+    if DirAccess.make_dir_recursive_absolute(output_dir) != OK:
+        _job_status("无法创建浏览器回放目录。", true)
+        return
+    var payload:Dictionary={"action":op,"duration":_duration,"city":_route_city}
+    if op in ["preview","bake","bike_plan"]: payload["input"]=_draft
+    if op not in ["pin_map","local_map","local_places","place_lookup","download_pack","delete_pack","cross_pin_map"]: payload["pins"]=_pins_for_city()
+    payload.merge(extra,true)
+    var err:Error=_web_worker.submit(payload,_job_dir)
+    if err != OK:
+        _job_status("无法连接试玩服务，请稍后重试。",true)
+        return
+    _worker_pid = -2
+    set_busy(true)
+    _worker_started_msec = Time.get_ticks_msec()
+    _elapsed_seconds = 0
+    _stage_label = BAKE_STAGES.get(op,"读取地图" if op!="bake" else "计算已确认路线")
+    _job_status("%s · 已用 0 秒" % _stage_label)
+    _worker_timer.start()
+
+
 func _check_worker() -> void:
+    if OS.has_feature("web"):
+        var elapsed := floori(float(Time.get_ticks_msec() - _worker_started_msec) / 1000.0)
+        if elapsed >= BAKE_TIMEOUT_SECONDS:
+            _web_worker.cancel()
+            _clear_worker()
+            _job_status("生成超过 %d 秒，已停止；可缩短路线后再试。" % BAKE_TIMEOUT_SECONDS, true)
+        elif elapsed != _elapsed_seconds:
+            _elapsed_seconds = elapsed
+            _job_status("%s · 已用 %d 秒" % [_stage_label, elapsed])
+        return
     var result_path := _job_dir.path_join("result.json")
     if FileAccess.file_exists(result_path):
         var result: Variant = JSON.parse_string(FileAccess.get_file_as_string(result_path))
@@ -334,6 +382,9 @@ func _cancel_worker() -> void:
 
 
 func _stop_worker() -> void:
+    if OS.has_feature("web"):
+        if is_instance_valid(_web_worker): _web_worker.cancel()
+        return
     if _worker_pid != -1 and OS.is_process_running(_worker_pid):
         OS.kill(_worker_pid)
 
