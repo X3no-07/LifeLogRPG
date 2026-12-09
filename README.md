@@ -1,63 +1,92 @@
-# Life Log RPG
+# LifeLogRPG
 
-把日记里的真实路线变成可回放的 Tinyworlds 斜视像素地图。不用 API Key。
+**把走过的路，变成可以回放的像素世界。**
 
-> Turn your real diary and real routes into a 30-second GBA-style pixel replay — with characters, dialogue, and transfers. Watch it, pause it, replay it anytime.
+LifeLogRPG 用真实地图和你的日记，生成 Tinyworlds 风格的斜视像素街景。下载一个地区，写下今天去过的地方，确认路线，就能看着角色沿途重走一遍。
 
-▶ [历史在线试玩：打开即可观看](https://muse.ai/s/lifelogrpg-shi-wan-rxd6oxcxehuxnxp7/2MYxDDq29eTn5MM4SYuFaq3iCYIPiiw77LI3sdbytIU) — 展示济宁、故宫、杭州、海大崂山的路线；画面和源码版本可能不同，济宁路线待按当前入口重新验收，见[开发交接](HANDOFF.md#手机试玩排障济宁回放变成空白底图和红线)。
+[观看历史在线演示](https://muse.ai/s/lifelogrpg-shi-wan-rxd6oxcxehuxnxp7/2MYxDDq29eTn5MM4SYuFaq3iCYIPiiw77LI3sdbytIU) · [开始体验](#快速体验) · [从源码运行](#从源码运行) · [项目文档](#项目文档)
 
-天气画面示例来自 `weather-system` 分支，不代表主线已完成同样效果的验收。
+![历史晴天样例：海大崂山校区像素街景](docs/media/early-sunny.gif)
 
-| 晴天示例 | 雨天示例 |
-| ---- | ---- |
-| ![晴天回放](https://raw.githubusercontent.com/X3no-07/LifeLogRPG/weather-system/assets/weather/sunny-tw3.gif) | ![雨天回放](https://raw.githubusercontent.com/X3no-07/LifeLogRPG/weather-system/assets/weather/rainy-tw3.gif) |
+<sub>画面来自历史 `weather-system` 分支，用于展示视觉风格；不代表当前主线已完成同样天气效果。在线演示为历史版本，链接可用性尚待复核。</sub>
+
+<details>
+<summary>查看雨天样例</summary>
+
+![历史雨天样例：海大崂山校区像素街景](docs/media/early-rainy.gif)
+
+</details>
+
+## 你可以做什么
+
+- **把日记变成路线**：输入去过的地点，先确认候选和路线，再生成像素回放。
+- **体验不同交通方式**：支持步行、骑行、开车，以及依赖离线站序的公交和轨道交通；跨地区路段使用过场。
+- **保留旅行细节**：在日记中记录停留和对白，切换全景或局部镜头，之后从本机历史重新播放。
+- **下载自己想去的地方**：无预置版本不自带地图。首次搜索和下载需要联网；地图与运行组件准备好后可离线生成和回放，主要流程不需要 API Key。
+
+> 公开地图的数据完整度因地区而异。地点、道路、公交站序和楼高缺失时，画面或路线可能不完整；没有可靠路线时会提示，示意楼高不代表实测。
 
 ## 快速体验
 
-1. 把 Windows 便携包完整解压到新文件夹，双击 `LifeLogRPG.exe`。不要只复制 EXE，旁边的 `runtime/` 提供绘图和地图组件。
-2. 点击「下载地图」，搜索地点并选中正确的地区，再点「下载并保存」。首次搜索和下载需要联网；无预置版不会自带地图或日记。
-3. 选中标有「已下载」的地图，输入日记，或者从「附近常用地点」设置起点、终点。
-4. 点击「识别地点」，确认路线，再点「生成回放」。地图段用 Tinyworlds，右上角可切换全景和局部镜头。地图下载后可以离线生成与回放。
+目前 GitHub Releases 还没有上传 Windows 下载包；如果你已有完整便携包，可以这样开始：
 
-这就是唯一的桌面回放入口。原型时期的俯视播放器已不再作为场景或桌面入口提供。不会删除本机历史；旧画面也不会自动重画，要换画法请重新确认并生成路线。
+1. **解压并启动**：将便携包完整解压，双击 `LifeLogRPG.exe`。不要单独复制 EXE，它旁边的 `runtime/` 是运行所需组件。
+2. **下载地图**：点击「下载地图」，搜索地点，选择地区和范围，再点击「下载并保存」。
+3. **写下日记**：选择标有「已下载」的地图，输入路线。例如：`从第二食堂步行到中国海洋大学崂山校区图书馆。小周说：“前面就是图书馆。”`
+4. **确认并回放**：点击「识别地点」，确认候选和路线，再点击「生成回放」。回放时可在全景和局部镜头间切换。
 
-新生成的地区回放默认使用 [Tinyworlds 原版街景](runtime_tinyworlds/original/README.md)。整体沿用原版的道路画法、街树密度、地面层次、屋顶、立面、阴影与调色，不挪用原项目的费城地标。地图、楼高和海拔仍来自本地地图包，补充数据不改变路网和路线确认。树木默认只用 OSM 标记的树、树带、林地或 ESA WorldCover 的树冠分类；不会仅凭道路类型种树。林地里每棵树的位置是示意。
+还没有便携包？可以先[观看历史演示](https://muse.ai/s/lifelogrpg-shi-wan-rxd6oxcxehuxnxp7/2MYxDDq29eTn5MM4SYuFaq3iCYIPiiw77LI3sdbytIU)，或者按下方说明从源码运行。查看 [Releases](https://github.com/X3no-07/LifeLogRPG/releases) 可确认是否有新发布的包。
 
-沿海地区会另外裁切 [Overture 海面](https://docs.overturemaps.org/schema/reference/base/water/)到当前下载范围，本机地图和像素回放共用这份离线数据。下载时如果没取到海面，已有地图和路线仍可用，可按原范围重试。升级旧版时先重新下载原范围，再确认并重新生成回放。
+## 当前进度
 
-点位和街景受公开地图覆盖限制。走路、骑行、开车分别用对应的路网；公交、地铁、火车按离线的有向站序匹配，不是实时规划。断路或地点不足时会提示，不能用直线冒充路线。地图数据 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)。
+地图下载、地点确认、路线生成、本机回放与历史管理已有实现；地图覆盖和实际效果仍需在不同地区验证。公交及轨道交通依赖地图中的站序，不提供实时班次。
 
-新下载的地区会尝试读取 [Mapzen / AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) 的公开高程，按约 30 米间距裁切成当地离线网格。数据来源与许可见 [Terrain Tiles attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)。地面、道路和回放脚点跟随此高程；陡坡采用更明显的光影和有上限的视觉垂直夸张；海拔数据与路程不变，小台阶与桥面高程并非实测，不用于判断坡度能否通行。缺数据或地势平坦时沿用平面画法。旧地区可按原范围重下，再生成回放；旧存档不变。
+上一次济宁路线从正常启动器复跑时，地图下载被数据源阻断，还没有完成新的真实地图到 Tinyworlds 回放验收。摇杆、NPC 跟随与日记支线仍是后续目标。具体情况和计划见[开发交接](HANDOFF.md)与[后续修复计划](docs/ROADMAP.md)。
 
-## 从源码启动
+## 从源码运行
 
-需要 Godot 4.7（使用匹配版本的导出模板）、Python 3 和 Node.js 22.15+。另按 [原版渲染依赖说明](runtime_tinyworlds/original/README.md) 安装 Node 依赖及签名的离线空间组件。从仓库根目录启动默认场景：
+需要 **Godot 4.7、Python 3 和 Node.js 22.15+**。先在仓库根目录安装 Python 依赖，再安装原版渲染器的 Node 依赖：
 
 ```powershell
 python -m pip install Pillow requests pytest shapely duckdb
+cd runtime_tinyworlds/original
+npm ci --omit=dev
+cd ../..
+```
+
+还需要为当前系统准备官方签名的 DuckDB 空间扩展，详见 [Tinyworlds 原版运行说明](runtime_tinyworlds/original/README.md)；Overture 下载组件见 [Overture 运行说明](tools/OVERTURE_RUNTIME.md)。Windows 开发环境还需可用的 Python（或设置 `LIFELOG_PYTHON`），以及 `node/node.exe`。
+
+准备好依赖后，在仓库根目录运行：
+
+```powershell
 godot --path .
 ```
 
-Windows 开发环境需要可用的 Python（或设置 `LIFELOG_PYTHON`）。Node 放在 `node/node.exe`，是 Tinyworlds 渲染所需的组件。Godot 导出本身不会复制外部 `runtime/`，所以导出的单个 EXE 不是完整便携包。预置数据属于单独的开发／完整包，见下文；日常测试推荐不预装任何地区的 `Windows Clean`。
+运行自动检查：
 
 ```powershell
-python -m pytest baker/tests/
+python -m pytest -q baker/tests/
 godot --headless --path . --editor --import --quit
 ```
 
+Godot 导出的单个 EXE 不包含完整运行目录。制作无预置 Windows 便携包及实际验收的方法见[开发交接](HANDOFF.md#从哪开始)和[测试与验收](docs/TESTING.md)。
+
+## 它怎样工作
+
+日记和已下载的地图先用于地点确认、路线计算，再交给 Tinyworlds 渲染像素街景，最后由 Godot 播放。项目使用 OpenStreetMap／Overpass 提供道路和地点，Overture 补充建筑；按数据可用情况使用 WorldCover 地表和 Terrain Tiles 高程。建筑、树木和地形的表现受源数据覆盖影响。
+
 ## 项目文档
 
-- [项目全貌与功能状态](docs/PROJECT_OVERVIEW.md)：目标、数据流和当前能力。
-- [仓库结构](docs/REPOSITORY_STRUCTURE.md)、[测试与验收](docs/TESTING.md)：目录用途、历史内容和实际测试入口。
-- [仓库检查与验证结果](docs/REPOSITORY_REVIEW.md)：问题、证据和未验证项。
-- [后续修复计划](docs/ROADMAP.md)：优先级与验收条件。
-- [分支和历史方案](docs/BRANCHES.md)：与主线的关系及保留原因。
-- [地图数据、示例与实验指南](docs/MAP_AND_EXPERIMENTS.md)：原有操作和历史说明。
-- [开发交接与 Windows 发布检查](HANDOFF.md)、[现行接口](INTERFACES.md)、[旧播放器归档](archive/legacy-player/README.md)。
+| 文档 | 内容 |
+| --- | --- |
+| [项目全貌](docs/PROJECT_OVERVIEW.md) | 目标、主要流程和功能状态 |
+| [开发交接](HANDOFF.md) · [现行接口](INTERFACES.md) | 入口、开发和 Windows 发布检查 |
+| [仓库结构](docs/REPOSITORY_STRUCTURE.md) · [测试与验收](docs/TESTING.md) | 目录用途、历史内容和回归方法 |
+| [仓库检查](docs/REPOSITORY_REVIEW.md) · [后续计划](docs/ROADMAP.md) | 已发现问题、验证边界和下一步 |
+| [分支历史](docs/BRANCHES.md) · [地图与实验指南](docs/MAP_AND_EXPERIMENTS.md) | 保留的历史方案和地区示例 |
 
-### 日记事件、镜头和本机历史
+## 数据与致谢
 
-日记在站点后写「停留 5 分钟，说：“走，去逛逛。”」即可在回放里停下来，显示引号内原话后再继续走。停留时间按总回放时长压缩，不凭空生成对白。
-看地图时点击右上「镜头」或按 `C`，在当前段全景与局部跟随间切换，进度不变。公共交通过场不显示地图；后续地图段恢复所选镜头。
-输入界面右上「历史存档」可重播已经生成的本机记录，不需要再次烘焙。
+地图数据 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)；建筑和海面补充来自 [Overture Maps](https://docs.overturemaps.org/)。地表可使用 [ESA WorldCover](https://zenodo.org/records/7254221)，高程可使用 [Mapzen / AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)。
 
+像素渲染基于 [Tinyworlds](https://github.com/nihey/tinyworlds)，上游许可见[原版许可证](runtime_tinyworlds/original/upstream/LICENSE)。角色素材署名见[角色素材说明](assets/characters/CREDITS.md)。各数据和素材按其各自的许可使用。
