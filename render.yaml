@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: lifelogrpg-play
+    runtime: docker
+    plan: free
+    autoDeployTrigger: commit
+    healthCheckPath: /health
