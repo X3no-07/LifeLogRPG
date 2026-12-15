@@ -14,5 +14,7 @@ mkdir -p web-export
 /tmp/godot/Godot_v${GODOT_VER}_linux.x86_64 --headless --export-release Web web-export/index.html
 gzip -9 -c web-export/index.wasm > web-export/index.wasm.gz
 mv web-export/index.wasm.gz web-export/index.wasm
-printf '/index.wasm\n  Content-Encoding: gzip\n  Content-Type: application/wasm\n' > web-export/_headers
+printf '/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n/index.wasm\n  Content-Encoding: gzip\n  Content-Type: application/wasm\n' > web-export/_headers
+WASM_GZ_SIZE=$(stat -c%s web-export/index.wasm)
+sed -i -E "s/\"index\.wasm\":[0-9]+/\"index.wasm\":${WASM_GZ_SIZE}/" web-export/index.html
 ls -lh web-export
