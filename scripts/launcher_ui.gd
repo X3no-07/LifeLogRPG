@@ -174,6 +174,7 @@ func _ready() -> void:
     set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     var app_theme := Theme.new()
     app_theme.default_font_size = 16
+    app_theme.default_font = load("res://assets/NotoSansSC-subset.ttf")
     app_theme.set_color("font_color", "Label", WHITE)
     theme = app_theme
     get_viewport().size_changed.connect(_refresh_glass_screen_size)
