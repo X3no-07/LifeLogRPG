@@ -16,6 +16,10 @@ run/main_scene="res://scenes/launcher.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://assets/icon.svg"
 
+[gui]
+
+theme/custom_font="res://assets/NotoSansSC-subset.ttf"
+
 [debug]
 
 gdscript/warnings/unsafe_void_return=0
