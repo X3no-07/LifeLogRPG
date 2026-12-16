@@ -4,6 +4,13 @@ const ReplayHistory := preload("res://scripts/replay_history.gd")
 const ReplayScene := preload("res://scenes/diary_replay.tscn")
 const START_WORKER := "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('baker.launcher_worker',run_name='__main__',alter_sys=True)"
 const BAKE_TIMEOUT_SECONDS := 180
+# 网页版没有本地 Python，烘焙改走用户电脑上的服务（Cloudflare Tunnel）。
+# token 随网页构建公开，只能挡乱扫；服务端靠 action 白名单+单任务兜底。
+const BAKER_URL := "https://baker.x3no07.top"
+const BAKER_TOKEN := "vpwj9ed2I77POYiAbmqLySTEqUTHBxym"
+const WEB_JOB_TIMEOUT_SECONDS := 900
+var _web_busy := false
+var _web_cancelled := false
 const BAKE_STAGES := {"place_lookup":"在线搜索地点","local_places":"读取本机地图地点","download_elevation":"正在下载地形海拔","download_landcover":"下载同一区域的 ESA 卫星地表","download_water":"补齐本区不完整的水面边界","download_overture":"下载并去重 Overture 建筑轮廓","download_ocean":"检查并裁切 Overture 海面","download":"下载所选地区路网和地图数据","download_backup":"主地图源不可用，正在尝试备用源","validate_download":"验证数据与统计图层","save_region":"保存离线地图包","map":"在离线地图里找景点、计算路线", "render":"绘制斜视像素地图"}
 var _replay_scene: Node
 var _job_dir := ""
@@ -244,13 +251,19 @@ func _job_status(message:String,error:bool=false) -> void:
         return
     elif _op in ["cross_search","cross_bake","cross_pin_map"] and is_instance_valid(_cross_dialog):
         _cross_dialog.status_message(message,error)
-        if _worker_pid==-1: _cross_dialog.set_working(false)
+        if _worker_pid==-1 and not _web_busy: _cross_dialog.set_working(false)
     elif review.visible: review_status(message,error)
     else: show_status(message,error)
 
 func _run_job(op:String, extra:Dictionary={}) -> void:
-    if _worker_pid != -1: return
+    if _worker_pid != -1 or _web_busy: return
     _op=op
+    if OS.has_feature("web"):
+        if op == "delete_pack":
+            _job_status("网页版不能删除电脑上的地图包。", true)
+            return
+        _run_job_web(op, extra)
+        return
     var worker_root:=OS.get_executable_path().get_base_dir().path_join("runtime")
     var python:=worker_root.path_join("python/pythonw.exe")
     if OS.has_feature("editor") or OS.get_name()=="Linux":
@@ -297,6 +310,104 @@ func _run_job(op:String, extra:Dictionary={}) -> void:
     _worker_timer.start()
 
 
+# --- 网页版：HTTP 调电脑上的烘焙服务 ---
+func _baker_request(method: HTTPClient.Method, path: String, body: String = "") -> Dictionary:
+    var http := HTTPRequest.new()
+    http.timeout = 30.0
+    add_child(http)
+    var headers := PackedStringArray(["Authorization: Bearer " + BAKER_TOKEN, "Content-Type: application/json"])
+    var err := http.request(BAKER_URL + path, headers, method, body)
+    if err != OK:
+        http.queue_free()
+        return {"code": 0, "body": PackedByteArray()}
+    var res: Array = await http.request_completed
+    http.queue_free()
+    return {"code": int(res[1]), "body": res[3]}
+
+func _run_job_web(op: String, extra: Dictionary) -> void:
+    _web_busy = true
+    _web_cancelled = false
+    set_busy(true)
+    _stage_label = BAKE_STAGES.get(op, "读取本地地图" if op != "bake" else "计算已确认路线")
+    _job_status("正在连接电脑上的烘焙服务…")
+    var health := await _baker_request(HTTPClient.METHOD_GET, "/health")
+    if _web_cancelled: return
+    if int(health["code"]) != 200:
+        _web_busy = false
+        set_busy(false)
+        _job_status("电脑没在线，暂时生成不了。把电脑开机（烘焙服务会自动启动）后再试。", true)
+        return
+    var job_name := "%d-%d-%08x" % [int(Time.get_unix_time_from_system()), Time.get_ticks_usec(), randi()]
+    _job_dir = ProjectSettings.globalize_path("user://bakes/" + job_name).replace("\\", "/")
+    var output_dir := _job_dir.path_join("output")
+    if DirAccess.make_dir_recursive_absolute(output_dir) != OK:
+        _web_busy = false
+        set_busy(false)
+        _job_status("无法创建回放目录。", true)
+        return
+    var payload: Dictionary = {"action": op, "duration": _duration, "city": _route_city}
+    if op in ["preview", "bake", "bike_plan"]: payload["input"] = _draft
+    if op not in ["pin_map", "local_map", "local_places", "place_lookup", "download_pack", "cross_pin_map"]:
+        payload["pins"] = _pins_for_city()
+    payload.merge(extra, true)
+    var submitted := await _baker_request(HTTPClient.METHOD_POST, "/jobs", JSON.stringify(payload))
+    if _web_cancelled: return
+    var submitted_data: Variant = JSON.parse_string((submitted["body"] as PackedByteArray).get_string_from_utf8())
+    if int(submitted["code"]) != 202 or not submitted_data is Dictionary:
+        _web_busy = false
+        set_busy(false)
+        var msg := "烘焙服务没接受任务，稍后再试。"
+        if submitted_data is Dictionary and str(submitted_data.get("message", "")) != "":
+            msg = str(submitted_data["message"])
+        _job_status(msg, true)
+        return
+    var job_id := str(submitted_data["job_id"])
+    var started := Time.get_ticks_msec()
+    while true:
+        await get_tree().create_timer(1.0).timeout
+        if _web_cancelled: return
+        var elapsed := floori(float(Time.get_ticks_msec() - started) / 1000.0)
+        if elapsed >= WEB_JOB_TIMEOUT_SECONDS:
+            _web_busy = false
+            set_busy(false)
+            _job_status("生成超过 %d 秒，已停止等待。可缩短路线后再试。" % WEB_JOB_TIMEOUT_SECONDS, true)
+            return
+        var status := await _baker_request(HTTPClient.METHOD_GET, "/jobs/" + job_id)
+        if _web_cancelled: return
+        if int(status["code"]) != 200:
+            continue
+        var data: Variant = JSON.parse_string((status["body"] as PackedByteArray).get_string_from_utf8())
+        if not data is Dictionary:
+            continue
+        if str(data.get("state", "")) == "running":
+            var stage: String = BAKE_STAGES.get(data.get("stage"), _stage_label)
+            _job_status("%s · 已用 %d 秒" % [stage, elapsed])
+            continue
+        # done / error：把产物下载进本地 output，再走原有 _finish_worker
+        var result: Dictionary = data.get("result", {})
+        for rel in data.get("files", []):
+            var rel_path := str(rel)
+            var target := output_dir.path_join(rel_path)
+            DirAccess.make_dir_recursive_absolute(target.get_base_dir())
+            var encoded_parts := PackedStringArray()
+            for seg in rel_path.split("/"):
+                encoded_parts.append(seg.uri_encode())
+            var encoded := "/".join(encoded_parts)
+            var file_res := await _baker_request(HTTPClient.METHOD_GET, "/jobs/" + job_id + "/files/" + encoded)
+            if _web_cancelled: return
+            if int(file_res["code"]) == 200:
+                var f := FileAccess.open(target, FileAccess.WRITE)
+                if f != null:
+                    f.store_buffer(file_res["body"])
+                    f.close()
+        for key in ["log_path", "map_path"]:
+            var v := str(result.get(key, ""))
+            if v != "" and not v.is_absolute_path():
+                result[key] = output_dir.path_join(v)
+        _finish_worker(result)
+        return
+
+
 func _check_worker() -> void:
     var result_path := _job_dir.path_join("result.json")
     if FileAccess.file_exists(result_path):
@@ -326,6 +437,12 @@ func _check_worker() -> void:
 
 
 func _cancel_worker() -> void:
+    if _web_busy:
+        _web_cancelled = true
+        _web_busy = false
+        set_busy(false)
+        _job_status("已取消任务，可以修改输入后重试。")
+        return
     if _worker_pid == -1:
         return
     _stop_worker()
@@ -347,6 +464,7 @@ func _remove_request() -> void:
 func _clear_worker() -> void:
     _worker_timer.stop()
     _worker_pid = -1
+    _web_busy = false
     _remove_request()
     set_busy(false)
 
