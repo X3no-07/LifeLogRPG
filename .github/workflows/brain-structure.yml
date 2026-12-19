@@ -1,0 +1,143 @@
+name: Brain structure
+
+on:
+  push:
+    paths:
+      - '.github/workflows/brain-structure.yml'
+      - '.brain-no-auto'
+      - 'README*'
+      - 'AGENTS.md'
+      - 'HANDOFF.md'
+      - 'STATUS.md'
+      - 'WORKFLOW.md'
+      - 'docs'
+      - 'docs/*.md'
+      - 'skills'
+      - 'skills/**'
+  schedule:
+    - cron: '37 21 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency:
+  group: brain-structure-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  maintain:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Add missing documentation only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          python3 -I -B - <<'PY'
+          # No checkout, third-party action or execution of project code.
+          import json
+          import os
+          from urllib.parse import quote
+          from urllib.request import build_opener, HTTPRedirectHandler, Request
+
+          def plan(root, docs):
+              if ".brain-no-auto" in root:
+                  return {}
+              result = {}
+
+              def add(tree, name, body, prefix=""):
+                  if name in tree:
+                      if tree[name] not in ("100644", "100755"):
+                          raise ValueError("Non-file collision: " + prefix + name)
+                      return
+                  if name.casefold() in {p.casefold() for p in tree}:
+                      raise ValueError("Case collision: " + prefix + name)
+                  result[prefix + name] = body + "\n"
+
+              for key in ("docs", "skills"):
+                  if root.get(key, "040000") != "040000" or any(
+                      p != key and p.casefold() == key for p in root
+                  ):
+                      raise ValueError("Directory collision: " + key)
+
+              def pointer(title, fallback, sources):
+                  for tree, path, link in sources:
+                      if tree.get(path) in ("100644", "100755"):
+                          return "# " + title + "\n\n以 [" + path + "](" + link + ") 为准。"
+                  return "# " + title + "\n\n" + fallback
+
+              add(root, "README.md", pointer("项目入口",
+                  "[项目交接](docs/HANDOFF.md) · [工作流](docs/WORKFLOW.md) · [协作说明](AGENTS.md)",
+                  [(root, p, p) for p in ("README.rst", "README.txt", "README")]))
+              add(root, "AGENTS.md", "# 协作说明\n\n先读 README.md、docs/HANDOFF.md 和 docs/WORKFLOW.md。核对目标分支和现有改动，按授权范围操作。只记录实际验证结果，保留未确认项。")
+              add(docs, "HANDOFF.md", pointer("项目交接",
+                  "当前进度与下一步待核实。先查 [项目首页](../README.md) 与 Git 历史，按实际结果补充。",
+                  [(root, "HANDOFF.md", "../HANDOFF.md"), (docs, "STATUS.md", "STATUS.md"),
+                   (root, "STATUS.md", "../STATUS.md"), (docs, "VERIFICATION.md", "VERIFICATION.md")]), "docs/")
+              add(docs, "WORKFLOW.md", pointer("项目工作流",
+                  "按 [协作说明](../AGENTS.md) 核实操作步骤、验收方法和已知问题。未验证的步骤不作成功记录。",
+                  [(root, "WORKFLOW.md", "../WORKFLOW.md"), (docs, "DEVELOPMENT.md", "DEVELOPMENT.md"),
+                   (root, "CONTRIBUTING.md", "../CONTRIBUTING.md")]), "docs/")
+              if "skills" not in root:
+                  result["skills/README.md"] = "# 项目技能\n\n此处仅收录经确认的项目专属技能。\n"
+              return result
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args):
+                  return None
+
+          def github(method, path, data=None):
+              url = "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/git/" + path
+              headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                         "Accept": "application/vnd.github+json", "Content-Type": "application/json"}
+              body = json.dumps(data).encode() if data is not None else None
+              request = Request(url, method=method, headers=headers, data=body)
+              with build_opener(NoRedirect).open(request, timeout=25) as response:
+                  return json.load(response)
+
+          def maintain(api, branch, expected):
+              ref = "heads/" + quote(branch, safe="/")
+              def head():
+                  return api("GET", "ref/" + ref)["object"]["sha"]
+              def tree(sha):
+                  response = api("GET", "trees/" + sha)
+                  if response.get("truncated", True):
+                      raise ValueError("Incomplete tree")
+                  return {e["path"]: e for e in response["tree"]}
+              def modes(entries):
+                  return {p: entry["mode"] for p, entry in entries.items()}
+
+              if head() != expected:
+                  print("Newer commit present. Skipping stale run.")
+                  return
+              base = api("GET", "commits/" + expected)["tree"]["sha"]
+              root = tree(base)
+              if ".brain-no-auto" in root:
+                  print("Opted out.")
+                  return
+              docs = tree(root["docs"]["sha"]) if root.get("docs", {}).get("mode") == "040000" else {}
+              changes = plan(modes(root), modes(docs))
+              if not changes:
+                  print("Structure complete. No commit.")
+                  return
+              entries = [{"path": k, "mode": "100644", "type": "blob", "content": v}
+                         for k, v in changes.items()]
+              updated = api("POST", "trees", {"base_tree": base, "tree": entries})["sha"]
+              commit = api("POST", "commits", {"message": "[CF-Pages-Skip] docs: 补齐缺失的项目结构",
+                           "tree": updated, "parents": [expected]})["sha"]
+              if head() != expected:
+                  raise RuntimeError("Branch moved. No ref updated.")
+              saved = api("PATCH", "refs/" + ref, {"sha": commit, "force": False})
+              if saved["object"]["sha"] != commit or head() != commit:
+                  raise RuntimeError("Could not verify branch update")
+              print("Added:", ", ".join(changes), commit)
+
+          if __name__ == "__main__":
+              branch = os.environ["DEFAULT_BRANCH"]
+              if os.environ["GITHUB_REF"] != "refs/heads/" + branch:
+                  raise SystemExit("Default branch only")
+              maintain(github, branch, os.environ["GITHUB_SHA"])
+          PY
