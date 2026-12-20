@@ -24,6 +24,19 @@ godot --headless --path . --script res://tools/tests/test_generic_loading.gd
 godot --headless --path . --script res://tools/tests/test_npc_walk.gd
 ```
 
+双世界探索（`feat/dual-world-rpg`）的检查：
+
+```sh
+python -m pytest -q baker/tests/test_world_district.py baker/tests/test_world_tiles.py
+godot --headless --path . --script res://tools/tests/test_world_sim.gd
+```
+
+- `test_world_district.py` 用合成 OSM（三岔路、隔河两岸、桥上桥下、无名街区、仅高速公路、禁行道路）验证街区生成，不依赖网络与渲染组件。
+- `test_world_tiles.py` 需要本机 Node 依赖（`runtime_tinyworlds/original/node_modules`）；缺依赖时跳过。
+- `test_world_sim.gd` 无头跑三种傍晚、性格对照、旁人不道听途说、切换幂等、赶路中/交付后存读档、确定性。
+- `res://tools/tests/test_world_flow.gd` 走真实启动器入口（需要把合成地图包放进 `user://map-packs`，并设 `LIFELOG_PYTHON` 指向 Python）：列地图 → 创建世界 → 进探索 → 行走 → 切世界 20 次 → 书桌开旧日记再返回 → 存读档 → 傍晚自行推进。
+- `res://tools/tests/capture_world_shots.gd` 用窗口模式运行并保存截图（仅本地查看，产物不入库）。
+
 历史保存及删除测试会创建和移动测试数据，必须使用**全新、隔离的应用数据目录**。Linux 示例：
 
 ```sh

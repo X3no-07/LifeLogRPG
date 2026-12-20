@@ -539,6 +539,20 @@ func dialogue_for(npc_id: String) -> Array:
     return lines
 
 
+## Dev-only inspection: why a resident chose what they chose.
+func explain(npc_id: String) -> Dictionary:
+    var npc := person(npc_id)
+    var reasons: Array = []
+    for entry in state["log"]:
+        reasons.append("D%d %s  %s" % [int(entry["day"]), str(entry["stamp"]), str(entry["text"])])
+    return {"name": npc.get("name", npc_id), "role": npc.get("role", ""),
+            "personality": npc.get("personality", {}),
+            "relations": npc.get("relations", {}),
+            "memory": npc.get("memory", []),
+            "state": npc.get("state", ""), "activity": npc.get("activity", ""),
+            "flags": state["flags"], "timeline": reasons}
+
+
 func narrative() -> Array:
     var out: Array = []
     for entry in state["log"]:

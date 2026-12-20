@@ -2,6 +2,25 @@
 
 先读[协作约定](AGENTS.md)。界面变更先确认样张。以下记录需与目标分支的后续提交核对，测试以[测试指南](docs/TESTING.md)为准。
 
+## 双世界探索（当前可玩）
+
+分支 `feat/dual-world-rpg`。任务书见 [`docs/DUAL_WORLD_RPG.md`](docs/DUAL_WORLD_RPG.md)（来自 `docs/dual-world-rpg`）。**已可玩的内容**：下载或选中一张已下载地图 → 启动器点「创建世界 · 自由探索」→ 自动生成街区并进入；在家（书桌=旧日记回放、照片墙、门口）按 E 出门，WASD 自由行走，Tab 随时切换现实/奇幻，E 互动，F5/F9 存读档。
+
+- 生成：`baker/world_district.py`（OSM 步行图、建筑/水面、剧情点位、奇幻层、NPC 班底、双世界栅格、瓦片网格）+ `baker/world_tiles.py`（`runtime_tinyworlds/build_region.mjs` 的 `framing:"explore"`：固定原点/比例，一次进程画完所有瓦片；原版渲染器缺 DuckDB 扩展时回退到上游渲染器）。
+- 运行：`scripts/world/world_data.gd`（寻路含奇幻浮桥、投影、栅格碰撞）、`scripts/world/world_sim.gd`（唯一时钟、NPC 记忆/关系/性格、事件队列、三种傍晚、跨界、存读档、`explain()` 开发检查）、`scripts/world/world_explore.gd`（分块绘制、输入、互动、家、日记回放）。
+- 入口：`scripts/launcher_ui.gd` 的 `_build_world_row`（两个按钮）→ `scripts/launcher.gd` 的 `_create_world`/`_continue_world` → 工作进程 `world_build`。
+- 存档：`user://world-saves/<pack_id>.json`（临时文件写完再替换，带地图摘要校验，错误摘要不覆盖旧档）。世界资源在 `user://worlds/<pack_id>/`，与 `map-packs`、`bakes` 互不影响。
+
+**已实测**（2026-12-21，Windows，Godot 4.7.2）：合成地图「青水镇」经真实启动器入口走完整条链路——生成 121 条步道 / 65 栋楼 / 2 块瓦片，`WORLD_FLOW_OK`；`tools/tests/test_world_sim.gd` 覆盖三种傍晚、性格对照（热心→准时 / 冷淡→先做完旧活晚到）、旁人不道听途说、切换 20 次不复制、赶路中与灯芯交付后存读档、确定性；实机截图见本地 `.local/shots/`（不入库）。
+
+**未验证 / 已知缺口**：
+- 真实地图下载在本机被数据源阻断：`overpass-api.de` 返回 502、`overpass.private.coffee` 结果不完整、`api.openstreetmap.org` 连接失败；改用其他 Overpass 镜像也失败或仅返回别国数据。因此真实地区（老城/校园/新住宅区/滨水/县镇）的五个样本**尚未跑**，只用合成街区和自动化测试验证规则。
+- 实时键盘操作只做了「按住方向键 → 位移且不出可行走面」的自动化断言，未做完整人手通关录像。
+- 奇幻世界的视觉是同一套瓦片 + 覆盖层（光鱼、路灯余光、浮桥、灯兽），未单独重绘奇幻瓦片；高程/地形在探索瓦片中未启用（平面），后续可接入。
+- 3D 高度遮挡只按 `front` 图层叠加，未做角色被楼体遮挡排序；玩家不会被楼挡住。
+- 切换落点只按「同坐标→最近可行走格（含桥面层）→回家门口」三级，未区分「上桥一侧/来路」的细分优先级。
+- 上班/作息只覆盖第一个傍晚故事；更多职业、商店、家园布置、战斗与收集成长仍是后续目标。
+
 ## 从哪开始
 
 - 玩家按 [快速体验](README.md#快速体验) 操作。唯一默认场景是 `scenes/launcher.tscn`；不要拿旧的样例 JSON 当作当前启动方式。
