@@ -662,7 +662,7 @@ func _draw_room() -> void:
     var door := Rect2(base + Vector2(4.4, 6.2) * ROOM_SCALE, Vector2(1.2, 0.7) * ROOM_SCALE)
     draw_rect(door, Color("#5b4a36"))
     draw_string(_font, door.position + Vector2(-6, 44), "门口 · 出门", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#f0e6cc"))
-    draw_string(_font, Vector2(300, 96), "家 · 书桌、照片墙和门口", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("#ffe294"))
+    draw_string(_font, Vector2(430, 96), "家 · 书桌、照片墙和门口", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color("#ffe294"))
     # Indoor actor marker
     var spot := ROOM.position * ROOM_SCALE + _indoor_pos * ROOM_SCALE + Vector2(120, 40)
     draw_circle(spot, 9.0, Color("#ffe294"))
