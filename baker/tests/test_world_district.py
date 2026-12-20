@@ -50,6 +50,11 @@ class Osm:
         self.ways.append((ident, refs, tags))
         return ident
 
+    def ring(self, points: list[tuple[float, float]], **tags) -> int:
+        """A closed way: the first node is referenced again at the end."""
+        refs = [self.node(x, y) for x, y in points]
+        return self.way([*refs, refs[0]], **tags)
+
     def relation(self, members, **tags) -> int:
         ident = self._next_way
         self._next_way += 1
@@ -163,6 +168,35 @@ def test_three_way_junction_district_is_playable(tmp_path):
     assert len(district["npcs"]) >= 3
     roles = {n["role"] for n in district["npcs"]}
     assert {"host", "fixer", "shooter"} <= roles
+
+
+def test_buildings_and_named_places_are_used(tmp_path):
+    osm = Osm()
+    grid_streets(osm)
+    osm.ring([(20, 20), (70, 20), (70, 70), (20, 70)], building="residential",
+             **{"building:levels": "4"})
+    osm.ring([(-70, 20), (-20, 20), (-20, 70), (-70, 70)], building="retail", shop="yes",
+             name="测试商店")
+    osm.ring([(-60, -60), (60, -60), (60, 60), (-60, 60)], leisure="park", name="测试公园")
+    district = pinned(tmp_path, osm)
+    assert district["stats"]["buildings"] == 2
+    by_id = {p["id"]: p for p in district["places"]}
+    assert by_id["home"]["building"], "home must sit at a mapped building"
+    assert by_id["shop"]["building"], "the repair shop prefers a mapped shop building"
+    assert by_id["shop"]["fallback"] == ""
+    kinds = {b["kind"] for b in district["buildings"]}
+    assert {"residential", "shop"} <= kinds
+    assert any(item["name"] == "测试公园" for item in district["named"])
+
+
+def test_places_are_spread_out(tmp_path):
+    osm = Osm()
+    grid_streets(osm)
+    district = pinned(tmp_path, osm)
+    points = [(p["x"], p["y"]) for p in district["places"]]
+    for i, a in enumerate(points):
+        for b in points[i + 1:]:
+            assert math.hypot(a[0] - b[0], a[1] - b[1]) >= 30.0, (a, b)
 
 
 def test_places_are_stable_across_runs(tmp_path):

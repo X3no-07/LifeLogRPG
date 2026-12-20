@@ -16,10 +16,13 @@ const job=JSON.parse(fs.readFileSync(input,"utf8"));
 const showcase=job.profile==="jining-showcase";
 const regional=job.profile==="regional-art";
 const composed=showcase||job.framing==="jining-showcase";
+// Exploration mode: a fixed origin and scale, rendered as cached district tiles
+// instead of a window framed around one diary route.
+const explore=job.framing==="explore";
 const W=1440,H=880;
 const [west,south,east,north]=job.bounds;
 const lon0=(west+east)/2,lat0=(south+north)/2;
-const oceans=job.water.filter(w=>w.ocean && w.area);
+const oceans=(job.water??[]).filter(w=>w.ocean && w.area);
 const reliefGrid=job.elevation&&Math.max(...job.elevation.meters)-Math.min(...job.elevation.meters)>=8 ? job.elevation : null;
 const init=makeProjection(makeGeo(lon0,lat0,0,.5));
 const initRelief=reliefGrid&&makeRelief(reliefGrid,init,oceans,{visual:false});
@@ -27,22 +30,30 @@ const groundPoint=(p, proj, t)=>{
   const [x,y]=proj.toMap(...p);
   return [x,y-(t?proj.rise(t.point(...p)):0)];
 };
-const raw=job.route.map(v=>groundPoint(v,init,initRelief));
 const limits=(p,i)=>[Math.min(...p.map(a=>a[i])),Math.max(...p.map(a=>a[i]))];
-const [ax,bx]=limits(raw,0),[ay,by]=limits(raw,1);
+const routePoints=explore?[]:(job.route??[]);
+const raw=routePoints.map(v=>groundPoint(v,init,initRelief));
+const [ax,bx]=raw.length?limits(raw,0):[0,0];
+const [ay,by]=raw.length?limits(raw,1):[0,0];
 // Short strolls on small downloaded packs can use a tighter camera framing.
 const coverage=Math.max(.6,(north-south)*111.195/3);
 const targetZoom=composed?1.55:Math.max(1,Math.min(1.60,1/coverage));
 const zoomFit=Math.min(targetZoom,1220/Math.max(1,bx-ax),675/Math.max(1,by-ay));
-const geo=makeGeo(lon0,lat0,0,.5*zoomFit);
+const geo=explore
+  ? makeGeo(job.geo.lon0,job.geo.lat0,job.geo.betaDeg??0,job.geo.k)
+  : makeGeo(lon0,lat0,0,.5*zoomFit);
 const proj=makeProjection(geo);
 const relief=reliefGrid&&makeRelief(reliefGrid,proj,oceans);
 // Frame with physical elevations for repeatable side-by-side camera comparison.
 const framingRelief=reliefGrid&&makeRelief(reliefGrid,proj,oceans,{visual:false});
-const route=job.route.map(p=>groundPoint(p,proj,framingRelief));
-const [xx0,xx1]=limits(route,0),[yy0,yy1]=limits(route,1);
-const rect={x0:Math.round((xx0+xx1-W)/2),y0:Math.round((yy0+yy1-H)/2-14),w:W,h:H};
-if(composed){
+const route=routePoints.map(p=>groundPoint(p,proj,framingRelief));
+const [xx0,xx1]=route.length?limits(route,0):[0,0];
+const [yy0,yy1]=route.length?limits(route,1):[0,0];
+const windows=explore
+  ? job.tiles.map(t=>({id:t.id,x0:t.x0,y0:t.y0,w:t.w,h:t.h}))
+  : [{id:"frame",x0:Math.round((xx0+xx1-W)/2),y0:Math.round((yy0+yy1-H)/2-14),w:W,h:H}];
+const rect={x0:windows[0].x0,y0:windows[0].y0,w:windows[0].w,h:windows[0].h};
+if(composed&&!explore){
   // Prefer a frame full of verified scenery, while keeping both endpoints inside.
   const startX=rect.x0,startY=rect.y0;
   let best=-Infinity;
@@ -57,7 +68,30 @@ if(composed){
     const score=covered-.006*Math.hypot(dx,dy);
     if(score>best){best=score;rect.x0=x0;rect.y0=y0}
   }
+  windows[0].x0=rect.x0;windows[0].y0=rect.y0;
 }
+
+/** Write one rendered window as raw RGBA ground and foreground planes. */
+function emitWindow(win,indices,renderer,pal,base){
+  const w=win.w,h=win.h;
+  const ground=new Uint32Array(w*h),front=new Uint32Array(w*h);
+  let visible=0;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=y*w+x;
+    if(indices[i]===TRANSPARENT)continue;
+    visible++;
+    ground[i]=pal[indices[i]];
+    const map=(win.y0+y-renderer.sy0)*renderer.SW+win.x0+x-renderer.sx0;
+    if(renderer.obj[map]>0&&renderer.hb[map]>=3)front[i]=ground[i];
+  }
+  // A district tile may legitimately cover nothing; only a framed route must
+  // prove it drew something.
+  if(visible<2000&&!explore)throw Error("No useful Tinyworlds pixels");
+  fs.writeFileSync(path.join(out,base+"ground.rgba"),Buffer.from(ground.buffer));
+  fs.writeFileSync(path.join(out,base+"front.rgba"),Buffer.from(front.buffer));
+  return visible;
+}
+const tileBase=(win)=>explore?`tile_${win.id}_`:"";
 
 if(job.original_layers){
   await renderOriginal();
@@ -178,8 +212,6 @@ const scene=sceneFrom({arrays:{...sink.arrays("ground"),"ground.kind":Uint8Array
  "fog.d":fog},meta:{geo,bounds:{minX:rect.x0,minY:rect.y0,maxX:rect.x0+W,maxY:rect.y0+H},flora:"temperate",
  fog:{p0,q0,cell,cols,rows,start:120,end:490}}});
 const renderer=new ChunkRenderer(scene);
-const jobRect=relief?{...rect,h:H+relief.extra}:rect;
-const bins=binRect(scene,jobRect);
 if(relief) {
   relief.rise=proj.rise;relief.lonLat=proj.toLonLat;
   relief.paint=(r,j)=>groundRelief(r,j,relief,{
@@ -190,21 +222,15 @@ if(relief) {
   relief.buildingBase=terrainBases;
   renderer.relief=relief;
 }
-const indices=renderer.render(bins);
 const pal=buildPalette().rgba;
-const ground=new Uint32Array(indices.length),front=new Uint32Array(indices.length);
-let visible=0;
-for(let y=0;y<H;y++)for(let x=0;x<W;x++){
- const n=y*W+x, map=(rect.y0+y-renderer.sy0)*renderer.SW+rect.x0+x-renderer.sx0;
- if(indices[n]===TRANSPARENT)continue;
- visible++;
- ground[n]=pal[indices[n]];
- if(renderer.obj[map]>0&&renderer.hb[map]>=3)front[n]=ground[n];
+const rendered=[];
+for(const win of windows){
+  const jobRect=relief?{...win,h:win.h+relief.extra}:win;
+  const indices=renderer.render(binRect(scene,jobRect));
+  rendered.push({id:win.id,x0:win.x0,y0:win.y0,w:win.w,h:win.h,
+    visible:emitWindow(win,indices,renderer,pal,tileBase(win))});
 }
-if(visible<2000)throw Error("No useful Tinyworlds pixels");
-fs.writeFileSync(path.join(out,"ground.rgba"),Buffer.from(ground.buffer));
-fs.writeFileSync(path.join(out,"front.rgba"),Buffer.from(front.buffer));
-fs.writeFileSync(path.join(out,"scene.json"),JSON.stringify({geo,rect,buildings:scene.vol.count,height_counts:heightCounts,terrain:relief?{datum:relief.datum,min:relief.min,max:relief.max,spread:relief.spread,visual_scale:relief.scale,max_extra_m:relief.maxExtraMeters}:null,
+fs.writeFileSync(path.join(out,"scene.json"),JSON.stringify({geo,rect,windows:rendered,buildings:scene.vol.count,height_counts:heightCounts,terrain:relief?{datum:relief.datum,min:relief.min,max:relief.max,spread:relief.spread,visual_scale:relief.scale,max_extra_m:relief.maxExtraMeters}:null,
  pipeline:"Tinyworlds ChunkRenderer / upstream 0d48a72688875b9642dca48ea63405f0704e40de"}));
 }
 
@@ -245,23 +271,15 @@ async function renderOriginal(){
     relief.buildingBase=bases;
     renderer.relief=relief;
   }
-  const indices=renderer.render(bin(scene,relief?{...rect,h:H+relief.extra}:rect));
   const pal=palette().rgba;
-  const ground=new Uint32Array(W*H),front=new Uint32Array(W*H);
-  let visible=0;
-  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-    const i=y*W+x,k=indices[i];
-    if(k===TRANSPARENT)continue;
-    visible++;
-    ground[i]=pal[k];
-    const map=(rect.y0+y-renderer.sy0)*renderer.SW+rect.x0+x-renderer.sx0;
-    if(renderer.obj[map]>0&&renderer.hb[map]>=3)front[i]=ground[i];
+  const rendered=[];
+  for(const win of windows){
+    const indices=renderer.render(bin(scene,relief?{...win,h:win.h+relief.extra}:win));
+    rendered.push({id:win.id,x0:win.x0,y0:win.y0,w:win.w,h:win.h,
+      visible:emitWindow(win,indices,renderer,pal,tileBase(win))});
   }
-  if(visible<2000)throw Error("No useful original Tinyworlds pixels");
-  fs.writeFileSync(path.join(out,"ground.rgba"),Buffer.from(ground.buffer));
-  fs.writeFileSync(path.join(out,"front.rgba"),Buffer.from(front.buffer));
   fs.writeFileSync(path.join(out,"scene.json"),JSON.stringify({
-    geo,rect,buildings:scene.vol.count,ground:scene.ground.count,roads:scene.lines.count,trees:scene.trees.count,
+    geo,rect,windows:rendered,buildings:scene.vol.count,ground:scene.ground.count,roads:scene.lines.count,trees:scene.trees.count,
     height_counts:job.height_counts,terrain:relief?{datum:relief.datum,min:relief.min,max:relief.max,spread:relief.spread,
       visual_scale:relief.scale,max_extra_m:relief.maxExtraMeters}:null,
     pipeline:"Original Tinyworlds scene + render / "+UPSTREAM_COMMIT

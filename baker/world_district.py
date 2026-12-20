@@ -446,9 +446,35 @@ def _pick_places(order, inside, local_adj, lengths, buildings, plazas, water, na
                  half_m, rng) -> list:
     """Choose the fixed points the first story needs, always reachable and returnable."""
     places: list[dict] = []
+    claimed: list[tuple[float, float]] = []
+    MIN_GAP = 45.0
 
     def node_xy(node):
         return round(inside[node][0], 2), round(inside[node][1], 2)
+
+    def free(node) -> bool:
+        x, y = inside[node]
+        return all(math.hypot(x - cx, y - cy) >= MIN_GAP for cx, cy in claimed)
+
+    def claim(node):
+        claimed.append(inside[node])
+        return node
+
+    def nearest_free(point):
+        pool = [n for n in order if free(n)]
+        if not pool:
+            pool = list(order)
+        return min(pool, key=lambda n: (math.hypot(inside[n][0] - point[0],
+                                                  inside[n][1] - point[1]), n))
+
+    def far_free(origin, minimum_m):
+        ox, oy = inside[origin]
+        pool = [n for n in order if free(n)
+                and math.hypot(inside[n][0] - ox, inside[n][1] - oy) >= minimum_m]
+        if not pool:
+            pool = [n for n in order if free(n)] or list(order)
+        pool.sort(key=lambda n: (math.hypot(inside[n][0] - ox, inside[n][1] - oy), n))
+        return pool[0]
 
     def add(kind, node, name, **extra):
         if node is None:
@@ -463,6 +489,7 @@ def _pick_places(order, inside, local_adj, lengths, buildings, plazas, water, na
     centre = min(order, key=lambda n: math.hypot(*inside[n]))
     junction = max((n for n in order if _degree(local_adj, n) >= 3),
                    key=lambda n: (_degree(local_adj, n), -math.hypot(*inside[n])), default=centre)
+    claim(junction)
     add("junction", junction, "路口")
 
     # Home: a residential building near the junction, else the nearest building.
@@ -473,22 +500,21 @@ def _pick_places(order, inside, local_adj, lengths, buildings, plazas, water, na
     if candidates:
         jx, jy = inside[junction]
         home_building = min(candidates, key=lambda b: math.hypot(
-            sum(p[0] for p in b["poly"]) / len(b["poly"]) - jx,
-            sum(p[1] for p in b["poly"]) / len(b["poly"]) - jy))
-    home_node = _nearest_node(order, inside, _centroid(home_building["poly"])) if home_building else junction
+            _centroid(b["poly"])[0] - jx, _centroid(b["poly"])[1] - jy))
+    home_node = nearest_free(_centroid(home_building["poly"])) if home_building else far_free(junction, 60.0)
     if home_node is None:
         home_node = junction
+    claim(home_node)
     add("home", home_node, "家", building=home_building["id"] if home_building else "",
         generated=False)
 
     # Screening spot: a mapped plaza if one is walkable, otherwise a wide road node.
     plaza_node = None
     if plazas:
-        plaza_node = _nearest_node(order, inside, _centroid(plazas[0]["poly"]))
+        plaza_node = nearest_free(_centroid(plazas[0]["poly"]))
     if plaza_node is None:
-        wide = [n for n in order if any(local_adj[n])]
-        plaza_node = min(wide, key=lambda n: math.hypot(inside[n][0] - inside[junction][0] * 0.4,
-                                                        inside[n][1] - inside[junction][1] * 0.4))
+        plaza_node = nearest_free((inside[junction][0] * 0.4, inside[junction][1] * 0.4))
+    claim(plaza_node)
     add("plaza", plaza_node, "放映点", fallback="流动放映摊" if not plazas else "")
 
     # Repair shop: a mapped shop building near the plaza, otherwise a generated stall.
@@ -498,9 +524,10 @@ def _pick_places(order, inside, local_adj, lengths, buildings, plazas, water, na
         px, py = inside[plaza_node]
         shop_building = min(shops, key=lambda b: math.hypot(_centroid(b["poly"])[0] - px,
                                                             _centroid(b["poly"])[1] - py))
-    shop_node = _nearest_node(order, inside, _centroid(shop_building["poly"])) if shop_building else None
+    shop_node = nearest_free(_centroid(shop_building["poly"])) if shop_building else None
     if shop_node is None:
-        shop_node = _neighbour_far_from(order, inside, local_adj, plaza_node, 120.0, rng)
+        shop_node = far_free(plaza_node, 120.0)
+    claim(shop_node)
     add("shop", shop_node, "修理铺", building=shop_building["id"] if shop_building else "",
         fallback="" if shop_building else "虚构的流动修理摊")
 
@@ -508,13 +535,15 @@ def _pick_places(order, inside, local_adj, lengths, buildings, plazas, water, na
     photo_node = None
     scenic = [n for n in named if n["category"] in ("viewpoint", "park", "garden", "attraction", "museum")]
     if scenic:
-        photo_node = _nearest_node(order, inside, (scenic[0]["x"], scenic[0]["y"]))
+        photo_node = nearest_free((scenic[0]["x"], scenic[0]["y"]))
     if photo_node is None:
-        photo_node = _neighbour_far_from(order, inside, local_adj, plaza_node, 90.0, rng)
+        photo_node = far_free(plaza_node, 90.0)
+    claim(photo_node)
     add("photo", photo_node, "摄影角", named=scenic[0]["name"] if scenic else "")
 
     # A second home for the cast, away from the player's home.
-    other_node = _neighbour_far_from(order, inside, local_adj, home_node, 150.0, rng)
+    other_node = far_free(home_node, 150.0)
+    claim(other_node)
     add("lodging", other_node, "住处")
 
     for place in places:
