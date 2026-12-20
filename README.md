@@ -10,7 +10,7 @@ LifeLogRPG 用真实地图和你的日记，生成 Tinyworlds 风格的斜视像
 
 <sub>北京故宫样例：由当前地图下载与 Tinyworlds 渲染流程生成。建筑形状和高度受公开地图数据覆盖影响。</sub>
 
-## 你可以做什么
+## 功能
 
 - **把日记变成路线**：输入去过的地点，先确认候选和路线，再生成像素回放。
 - **体验不同交通方式**：支持步行、骑行、开车，以及依赖离线站序的公交和轨道交通；跨地区路段使用过场。
@@ -28,7 +28,7 @@ LifeLogRPG 用真实地图和你的日记，生成 Tinyworlds 风格的斜视像
 3. **写下日记**：选择标有「已下载」的地图，输入路线。例如，下载故宫地区后输入：`从午门步行到神武门。`
 4. **确认并回放**：点击「识别地点」，确认候选和路线，再点击「生成回放」。回放时可在全景和局部镜头间切换。
 
-还没有便携包？可以按下方说明从源码运行。网页版正在准备中；查看 [Releases](https://github.com/X3no-07/LifeLogRPG/releases) 可确认是否有新发布的包。
+还没有便携包？可以按下方说明从源码运行。网页版已上线：[lifelog.x3no07.top](https://lifelog.x3no07.top)，由本仓库源码导出发布。网页试玩界面已弃用，完整体验以 Godot 播放器为准；查看 [Releases](https://github.com/X3no-07/LifeLogRPG/releases) 可确认是否有新发布的包。
 
 ## 当前进度
 
@@ -64,7 +64,7 @@ godot --headless --path . --editor --import --quit
 
 Godot 导出的单个 EXE 不包含完整运行目录。制作无预置 Windows 便携包及实际验收的方法见[开发交接](HANDOFF.md#从哪开始)和[测试与验收](docs/TESTING.md)。
 
-## 它怎样工作
+## 运行流程
 
 日记和已下载的地图先用于地点确认、路线计算，再交给 Tinyworlds 渲染像素街景，最后由 Godot 播放。项目使用 OpenStreetMap／Overpass 提供道路和地点，Overture 补充建筑；按数据可用情况使用 WorldCover 地表和 Terrain Tiles 高程。建筑、树木和地形的表现受源数据覆盖影响。
 
