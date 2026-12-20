@@ -50,7 +50,11 @@ func _fresh_state(district: Dictionary, wd: WorldData, options: Dictionary) -> D
                 personality[key] = float(initial["personality"][entry["id"]][key])
         var home_idx: int = int(wd.node_index.get(str(entry.get("home", "")), -1))
         var work_idx: int = int(wd.node_index.get(str(entry.get("work", "")), -1))
-        var start_idx := home_idx if home_idx >= 0 else 0
+        # Residents start the day where their work is, so the street is alive
+        # from the first frame.
+        var start_idx := work_idx if work_idx >= 0 else home_idx
+        if start_idx < 0:
+            start_idx = 0
         var relations := {}
         for other in district.get("npcs", []):
             if other["id"] == entry["id"]:

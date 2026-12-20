@@ -11,7 +11,7 @@ const BAKER_TOKEN := "vpwj9ed2I77POYiAbmqLySTEqUTHBxym"
 const WEB_JOB_TIMEOUT_SECONDS := 900
 var _web_busy := false
 var _web_cancelled := false
-const BAKE_STAGES := {"place_lookup":"在线搜索地点","local_places":"读取本机地图地点","download_elevation":"正在下载地形海拔","download_landcover":"下载同一区域的 ESA 卫星地表","download_water":"补齐本区不完整的水面边界","download_overture":"下载并去重 Overture 建筑轮廓","download_ocean":"检查并裁切 Overture 海面","download":"下载所选地区路网和地图数据","download_backup":"主地图源不可用，正在尝试备用源","validate_download":"验证数据与统计图层","save_region":"保存离线地图包","map":"在离线地图里找景点、计算路线", "render":"绘制斜视像素地图"}
+const BAKE_STAGES := {"place_lookup":"在线搜索地点","local_places":"读取本机地图地点","download_elevation":"正在下载地形海拔","download_landcover":"下载同一区域的 ESA 卫星地表","download_water":"补齐本区不完整的水面边界","download_overture":"下载并去重 Overture 建筑轮廓","download_ocean":"检查并裁切 Overture 海面","download":"下载所选地区路网和地图数据","download_backup":"主地图源不可用，正在尝试备用源","validate_download":"验证数据与统计图层","save_region":"保存离线地图包","map":"在离线地图里找景点、计算路线", "render":"绘制斜视像素地图","world_map":"读取街区路网，挑选家与故事点","world_scene":"准备街区场景数据","world_render":"绘制街区斜视像素分块"}
 var _replay_scene: Node
 var _job_dir := ""
 var _worker_pid := -1
@@ -52,10 +52,71 @@ func _ready() -> void:
         if decoded is Dictionary:
             _saved_pins=decoded
     cancel_requested.connect(_cancel_worker)
+    world_create_requested.connect(_create_world)
+    world_continue_requested.connect(_continue_world)
     _worker_timer=Timer.new()
     _worker_timer.wait_time=.15
     _worker_timer.timeout.connect(_check_worker)
     add_child(_worker_timer)
+
+const WorldExploreScene := "res://scripts/world/world_explore.gd"
+var _world_scene: Node
+
+func _pack_entry(city_name: String) -> Dictionary:
+    for item in _region_options:
+        var ident := str(item.get("id", ""))
+        if str(item.get("city", "")) == city_name and ident.begins_with("pack-"):
+            return item
+    return {}
+
+func _world_folder(city_name: String) -> String:
+    var entry := _pack_entry(city_name)
+    if entry.is_empty():
+        return ""
+    return ProjectSettings.globalize_path("user://worlds").path_join(str(entry["id"])).replace("\\", "/")
+
+func _create_world(city_name: String) -> void:
+    if busy or is_instance_valid(_world_scene):
+        return
+    if _pack_entry(city_name).is_empty():
+        show_status("请先下载一个地区地图，再在这个街区创建世界。", true)
+        return
+    var folder := _world_folder(city_name)
+    _route_city = city_name
+    _run_job("world_build", {"world_dir": folder, "seed": int(Time.get_unix_time_from_system()) % 100000})
+
+func _continue_world(city_name: String) -> void:
+    if busy or is_instance_valid(_world_scene):
+        return
+    var folder := _world_folder(city_name)
+    if folder == "" or not FileAccess.file_exists(folder.path_join("district.json")):
+        show_status("这个地图还没有世界，请先点「创建世界」。", true)
+        return
+    _open_world(folder, {})
+
+func _open_world(folder: String, options: Dictionary) -> void:
+    if is_instance_valid(_world_scene):
+        return
+    var script: Variant = load(WorldExploreScene)
+    if script == null:
+        show_status("探索场景无法加载。", true)
+        return
+    var scene: Node = script.new()
+    if not scene.setup(folder, options):
+        show_status("街区资源不完整，请删除后重新创建世界。", true)
+        return
+    scene.return_requested.connect(_close_world)
+    _world_scene = scene
+    hide()
+    add_sibling(scene)
+    print("WORLD_READY ", folder)
+
+func _close_world() -> void:
+    if is_instance_valid(_world_scene):
+        _world_scene.queue_free()
+    _world_scene = null
+    show()
+    diary.grab_focus()
 
 func _open_cross_region() -> void:
     if busy: return
@@ -290,7 +351,7 @@ func _run_job(op:String, extra:Dictionary={}) -> void:
         return
     var payload:Dictionary={"region_cache":ProjectSettings.globalize_path("user://map-packs"),"action":op,"duration":_duration,"output_dir":output_dir,"city":_route_city}
     if op in ["preview","bake","bike_plan"]: payload["input"]=_draft
-    if op not in ["pin_map","local_map","local_places","place_lookup","download_pack","delete_pack","cross_pin_map"]: payload["pins"]=_pins_for_city()
+    if op not in ["pin_map","local_map","local_places","place_lookup","download_pack","delete_pack","cross_pin_map","world_build"]: payload["pins"]=_pins_for_city()
     payload.merge(extra,true)
     request.store_string(JSON.stringify(payload))
     request.close()
@@ -426,10 +487,11 @@ func _check_worker() -> void:
         if progress is Dictionary:
             stage = BAKE_STAGES.get(progress.get("stage"), _stage_label)
     var elapsed := floori(float(Time.get_ticks_msec() - _worker_started_msec) / 1000.0)
-    if elapsed >= BAKE_TIMEOUT_SECONDS:
+    var limit := 600 if _op == "world_build" else BAKE_TIMEOUT_SECONDS
+    if elapsed >= limit:
         _stop_worker()
         _clear_worker()
-        _job_status("生成超过 %d 秒，已停止。最后一步是「%s」。可缩短路线后再试。" % [BAKE_TIMEOUT_SECONDS, stage], true)
+        _job_status("生成超过 %d 秒，已停止。最后一步是「%s」。可缩短路线后再试。" % [limit, stage], true)
     elif elapsed != _elapsed_seconds or stage != _stage_label:
         _elapsed_seconds = elapsed
         _stage_label = stage
@@ -480,6 +542,15 @@ func _finish_worker(result: Variant) -> void:
 
     if _op=="delete_pack":
         show_deleted_region(str(result.get("deleted_area","")))
+        return
+    if _op=="world_build":
+        var folder := str(result.get("world_dir","")).replace("\\","/")
+        if folder == "" or not FileAccess.file_exists(folder.path_join("district.json")):
+            _job_status("世界生成不完整，请重试。", true)
+            return
+        var stats: Dictionary = result.get("stats", {})
+        show_status("世界已生成：%d 条步道、%d 栋楼、%d 块画面。" % [int(stats.get("nodes",0)), int(stats.get("buildings",0)), int(result.get("tiles",0))])
+        _open_world(folder, {"fresh": true})
         return
     if _op=="download_pack":
         var downloaded: Dictionary=result.get("entry",{}).duplicate()

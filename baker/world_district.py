@@ -190,7 +190,7 @@ def build_district(entry: dict, map_path: Path, *, seed: int = 20261112,
         raise DistrictError("这片区域没有可步行的道路，请换一个中心点或扩大范围。")
 
     # ---- pick the district centre -----------------------------------------
-    centre_id = _pick_centre(adjacency, nodes_ll, home)
+    centre_id = _pick_centre(adjacency, nodes_ll, home, entry.get("bbox"))
     lon0, lat0 = nodes_ll[centre_id]
     to_local, to_lonlat = _local_factory(lon0, lat0)
 
@@ -412,14 +412,15 @@ def _building_category(tags: dict) -> str:
     return building or "yes"
 
 
-def _pick_centre(adjacency: dict, nodes_ll: dict, home: dict | None):
+def _pick_centre(adjacency: dict, nodes_ll: dict, home: dict | None, bounds=None):
     if home and "lon" in home and "lat" in home:
         target = (float(home["lon"]), float(home["lat"]))
         best = min(adjacency, key=lambda n: meters(nodes_ll[n], target))
         if meters(nodes_ll[best], target) > 400:
             raise DistrictError("所选家的位置离可步行路网太远，请换一个位置。")
         return best
-    # Prefer a real junction of the largest walkable component.
+    # Prefer a real junction of the largest walkable component, as close to the
+    # downloaded pack's centre as possible so the district stays inside it.
     best_component: set = set()
     remaining = set(adjacency)
     while remaining:
@@ -431,8 +432,11 @@ def _pick_centre(adjacency: dict, nodes_ll: dict, home: dict | None):
     candidates = [n for n in best_component if _degree(adjacency, n) >= 3]
     if not candidates:
         candidates = list(best_component)
-    centre = max(candidates, key=lambda n: _degree(adjacency, n))
-    return centre
+    if bounds and len(bounds) == 4:
+        west, south, east, north = bounds
+        middle = ((west + east) / 2.0, (south + north) / 2.0)
+        return min(candidates, key=lambda n: (round(meters(nodes_ll[n], middle), -1), -_degree(adjacency, n), n))
+    return max(candidates, key=lambda n: (_degree(adjacency, n), n))
 
 
 def _nearest_node(order, inside, point, allowed=None):
@@ -605,7 +609,7 @@ def _fantasy_layer(places, order, inside, local_adj, lengths, buildings, water, 
         signs.append({"id": f"sign{len(signs)}", "name": item["name"], "x": item["x"], "y": item["y"],
                       "category": item["category"]})
 
-    den_node = _den_node(order, inside, local_adj, home_node, by_id)
+    den_node = _den_node(order, inside, local_adj, home_node, by_id, half_m)
     den = {"id": "den", "node": f"n{den_node}", "x": round(inside[den_node][0], 2),
            "y": round(inside[den_node][1], 2), "name": "灯兽的街角"}
 
@@ -668,12 +672,13 @@ def _lamp_nodes(order, inside, local_adj):
     return chosen
 
 
-def _den_node(order, inside, local_adj, home_node, by_id):
-    """A corner of the district: a low-degree node far from home but still connected."""
+def _den_node(order, inside, local_adj, home_node, by_id, half_m):
+    """A corner of the district: a low-degree node far from home but inside the tiles."""
     hx, hy = inside[home_node]
-    pool = [n for n in order if _degree(local_adj, n) <= 2]
+    inner = [n for n in order if math.hypot(*inside[n]) <= half_m * 0.82]
+    pool = [n for n in inner if _degree(local_adj, n) <= 2]
     if not pool:
-        pool = list(order)
+        pool = inner or list(order)
     pool.sort(key=lambda n: (-math.hypot(inside[n][0] - hx, inside[n][1] - hy), n))
     return pool[0]
 

@@ -36,6 +36,11 @@ signal local_places_requested(label: String)
 signal pin_map_requested(focus: Dictionary)
 signal local_map_requested(area: String, focus: Dictionary)
 signal pin_added(point: Dictionary, remember: bool)
+signal world_create_requested(city: String)
+signal world_continue_requested(city: String)
+var world_create_button: Button
+var world_continue_button: Button
+var world_hint: Label
 const OLD_INK := Color("#13232c")
 const SKY := Color("#64B5FF")
 const BLUE := Color("#0A84FF")
@@ -260,6 +265,22 @@ func _build_intro() -> void:
     _illustration.resized.connect(_illustration.queue_redraw)
     _preview_panel.add_child(_illustration)
 
+func _build_world_row(parent: Control) -> void:
+    var row := HBoxContainer.new()
+    row.add_theme_constant_override("separation", 12)
+    parent.add_child(row)
+    world_create_button = _button("创建世界 · 自由探索")
+    world_create_button.tooltip_text = "用当前选中的已下载地图生成可自由探索的双世界像素街区"
+    world_create_button.pressed.connect(func(): world_create_requested.emit(_city_value(city.selected)))
+    row.add_child(world_create_button)
+    world_continue_button = _button("继续游戏")
+    world_continue_button.tooltip_text = "回到这个街区上次离开的地方"
+    world_continue_button.pressed.connect(func(): world_continue_requested.emit(_city_value(city.selected)))
+    row.add_child(world_continue_button)
+    world_hint = _label("双世界自由探索：下载地图后创建世界，从家里出门。", 13, MUTED)
+    row.add_child(world_hint)
+
+
 func _build_form() -> void:
     _form = _glass_panel(18.0, GLASS_TINT_STRONG)
     _form.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -345,6 +366,7 @@ func _build_form() -> void:
     actions.add_child(example_button)
     example_button.visible=not _no_presets
     _build_local_places(body)
+    _build_world_row(body)
 
     button=_button("识别地点",true)
     button.custom_minimum_size.y=48

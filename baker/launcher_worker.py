@@ -236,6 +236,46 @@ def main(argv: Optional[list] = None) -> int:
                 elif request.get("action")=="delete_pack":
                     from .download_regions import remove_pack
                     result={"ok":True,**remove_pack(request)}
+                elif request.get("action")=="world_build":
+                    from .download_regions import cache_path
+                    from .regional_map import tinyworlds_region
+                    from .world_district import build_district, write_district
+                    from .world_tiles import render_tiles
+                    world_dir=Path(str(request.get("world_dir","")))
+                    if not world_dir.is_absolute():
+                        raise LauncherError("无法定位世界目录，请重启应用后再试。")
+                    source=_map_file(request)
+                    city=request["city"]
+                    cache=cache_path(request) if request.get("region_cache") else None
+                    entry=tinyworlds_region(source.parent.parent,city,cache) if source.parent.name=="regions" else None
+                    if not entry:
+                        raise LauncherError("请先下载一个地区地图，再在这个街区创建世界。")
+                    entry=dict(entry); entry["map_path"]=str(source)
+                    try:
+                        seed=int(request.get("seed",20261112))
+                        half=float(request.get("half_m",750.0))
+                    except (TypeError,ValueError):
+                        raise LauncherError("世界参数无效，请重试。") from None
+                    if not 350.0<=half<=1500.0:
+                        raise LauncherError("街区范围须在 350 到 1500 米之间。")
+                    progress("world_map")
+                    try:
+                        district=build_district(entry,source,seed=seed,home=request.get("home"),
+                            half_m=half,mask_path=world_dir/"mask.png")
+                    except ValueError as error:
+                        raise LauncherError(str(error)) from None
+                    write_district(district,world_dir)
+                    try:
+                        summary=render_tiles(district,entry,source,world_dir,progress)
+                    except ValueError as error:
+                        raise LauncherError(str(error)) from None
+                    district["tiles"]["pipeline"]=summary.get("pipeline","")
+                    district["tiles"]["original"]=bool(summary.get("original",False))
+                    write_district(district,world_dir)
+                    result={"ok":True,"world_dir":str(world_dir),"pack_id":entry["id"],"area":city,
+                        "digest":district["digest"],"stats":district["stats"],
+                        "tiles":summary.get("tiles",0),"pipeline":summary.get("pipeline",""),
+                        "original":bool(summary.get("original",False))}
                 elif request.get("action")=="place_lookup":
                     from .download_regions import cache_path
                     from .place_search import find_places
