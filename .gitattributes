@@ -1,0 +1,4 @@
+# Pinned upstream Tinyworlds modules are verified by SHA-256 of their exact
+# bytes. Never let Windows checkouts rewrite their line endings.
+runtime_tinyworlds/original/upstream/** -text
+runtime_tinyworlds/upstream/** -text

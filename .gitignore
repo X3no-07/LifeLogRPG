@@ -83,3 +83,6 @@ venv/
 # 本地开发工具、探针脚本与渲染测试产物，不入库。
 /.local/
 /worlds/
+
+# 发布运行时组件（DuckDB httpfs 扩展等），不入库。
+/duckdb/

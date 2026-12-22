@@ -78,6 +78,9 @@ func _world_folder(city_name: String) -> String:
 func _create_world(city_name: String) -> void:
     if busy or is_instance_valid(_world_scene):
         return
+    if OS.has_feature("web"):
+        show_status("网页版暂不支持自由探索；请用桌面版创建世界。", true)
+        return
     if _pack_entry(city_name).is_empty():
         show_status("请先下载一个地区地图，再在这个街区创建世界。", true)
         return

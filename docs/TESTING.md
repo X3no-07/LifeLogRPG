@@ -36,6 +36,8 @@ godot --headless --path . --script res://tools/tests/test_world_sim.gd
 - `test_world_sim.gd` 无头跑三种傍晚、性格对照、旁人不道听途说、切换幂等、赶路中/交付后存读档、确定性。
 - `res://tools/tests/test_world_flow.gd` 走真实启动器入口（需要把合成地图包放进 `user://map-packs`，并设 `LIFELOG_PYTHON` 指向 Python）：列地图 → 创建世界 → 进探索 → 行走 → 切世界 20 次 → 书桌开旧日记再返回 → 存读档 → 傍晚自行推进。
 - `res://tools/tests/capture_world_shots.gd` 用窗口模式运行并保存截图（仅本地查看，产物不入库）。
+- `res://tools/tests/test_world_real.gd` 对已安装的真实地图包（青岛中山路/海大西海岸新校/西安曲江/青岛浮山湾/靖远县城）逐个从启动器创建世界、检查可玩性并截图（窗口模式运行；无窗口时跳过截图）。
+- 真实地区下载在没有直连网络时，可用本机代理环境变量（`HTTPS_PROXY`/`HTTP_PROXY`）+ 启动器下载对话框里的「优先 OSM 官方 API」路径；Overture 需要 `duckdb/httpfs.duckdb_extension`（发布运行时组件，不入库）。
 
 历史保存及删除测试会创建和移动测试数据，必须使用**全新、隔离的应用数据目录**。Linux 示例：
 

@@ -571,21 +571,38 @@ def _neighbour_far_from(order, inside, local_adj, origin, minimum_m, rng):
 
 
 def _water_geometry(water):
-    """One shapely geometry for every mapped water area and channel."""
+    """One valid shapely geometry for every mapped water area and channel."""
+    from shapely import make_valid
     from shapely.geometry import LineString, Polygon
     from shapely.ops import unary_union
 
     shapes = []
     for item in water:
         points = item["poly"]
-        if item.get("line"):
-            if len(points) >= 2:
-                shapes.append(LineString(points).buffer(4.0))
-        elif len(points) >= 3:
-            shapes.append(Polygon(points))
+        try:
+            if item.get("line"):
+                if len(points) >= 2:
+                    shape = LineString(points).buffer(4.0)
+                else:
+                    continue
+            elif len(points) >= 3:
+                shape = Polygon(points)
+            else:
+                continue
+            if not shape.is_valid:
+                shape = make_valid(shape)
+            if not shape.is_empty:
+                shapes.append(shape)
+        except Exception:
+            continue
     if not shapes:
         return None
-    merged = unary_union(shapes)
+    try:
+        merged = unary_union(shapes)
+        if not merged.is_valid:
+            merged = make_valid(merged)
+    except Exception:
+        merged = unary_union([make_valid(s) for s in shapes])
     return None if merged.is_empty else merged
 
 
@@ -595,8 +612,11 @@ def _fantasy_layer(places, order, inside, local_adj, lengths, buildings, water, 
     by_id = {p["id"]: p for p in places}
     home_node = int(by_id["home"]["node"][1:])
 
-    # Floating bridge: from a node next to water to the closest node across it.
+    # Floating bridge: from a node next to water to the closest node across it;
+    # without water, a fantasy-only elevated walk across a block.
     bridge = _floating_bridge(order, inside, local_adj, lengths, water_geom, home_node)
+    if bridge is None:
+        bridge = _dry_shortcut_bridge(order, inside, local_adj, lengths, home_node, half_m)
 
     lamps = []
     lamp_nodes = _lamp_nodes(order, inside, local_adj)
@@ -639,7 +659,10 @@ def _floating_bridge(order, inside, local_adj, lengths, water_geom, home_node):
                 continue
             crossing = LineString([(ax, ay), (bx, by)])
             # The straight line must actually travel over water, not graze it.
-            if water_geom.intersection(crossing).length < 5.0:
+            try:
+                if water_geom.intersection(crossing).length < 5.0:
+                    continue
+            except Exception:
                 continue
             # Only a crossing that changes the route is worth building: skip
             # pairs reality already joins with a comparable walk.
@@ -654,10 +677,41 @@ def _floating_bridge(order, inside, local_adj, lengths, water_geom, home_node):
     if best is None:
         return None
     _, a, b, gap = best
-    return {"id": "float1", "a": f"n{a}", "b": f"n{b}",
+    return {"id": "float1", "kind": "floating", "a": f"n{a}", "b": f"n{b}",
             "points": [[round(inside[a][0], 2), round(inside[a][1], 2)],
                        [round(inside[b][0], 2), round(inside[b][1], 2)]],
             "gap_m": round(gap, 1)}
+
+
+def _dry_shortcut_bridge(order, inside, local_adj, lengths, home_node, half_m):
+    """A fantasy-only elevated walk between two streets that reality makes you detour around."""
+    hx, hy = inside[home_node]
+    inner = [n for n in order if math.hypot(*inside[n]) <= half_m * 0.85]
+    if len(inner) < 2:
+        return None
+    best = None
+    for i, a in enumerate(inner):
+        ax, ay = inside[a]
+        if abs(ax - hx) > 420 or abs(ay - hy) > 420:
+            continue
+        for b in inner[i + 1:]:
+            bx, by = inside[b]
+            gap = math.hypot(bx - ax, by - ay)
+            if gap < 30.0 or gap > 180.0:
+                continue
+            walked = _shortest(local_adj, lengths, a, b)
+            if walked is not None and walked < max(70.0, gap * 1.2 + 20.0):
+                continue
+            cost = gap + 0.25 * math.hypot((ax + bx) / 2 - hx, (ay + by) / 2 - hy)
+            if best is None or cost < best[0]:
+                best = (cost, a, b, gap, walked)
+    if best is None:
+        return None
+    _, a, b, gap, walked = best
+    return {"id": "float1", "kind": "arcade", "a": f"n{a}", "b": f"n{b}",
+            "points": [[round(inside[a][0], 2), round(inside[a][1], 2)],
+                       [round(inside[b][0], 2), round(inside[b][1], 2)]],
+            "gap_m": round(gap, 1), "detour_m": round(walked, 1) if walked is not None else None}
 
 
 def _lamp_nodes(order, inside, local_adj):
@@ -686,7 +740,7 @@ def _den_node(order, inside, local_adj, home_node, by_id, half_m):
 def _cast(places, rng) -> list:
     """Three fixed-identity residents plus a bystander, all generated characters."""
     by_id = {p["id"]: p for p in places}
-    names = list(NAME_POOL)
+    names = [n for n in NAME_POOL if n not in ("阿远", "阿禾", "小满")]
     rng.shuffle(names)
     cast = [
         {"id": "host", "role": "host", "name": "阿禾", "title": "店主",
@@ -777,6 +831,20 @@ def _raster(order, inside, local_adj, adjacency, ways, nodes_ll, to_local,
                     if over[(col, row)] == MASK_FANTASY and pixels[(col, row)] in (
                             MASK_BLOCKED, MASK_WATER):
                         pixels[(col, row)] = MASK_FANTASY
+    # Every walk-graph node must have standable ground on the raster too,
+    # otherwise a thin footway or a bank cell could block the player where the
+    # graph (and therefore every NPC) can walk.
+    pixels = image.load()
+    for node in order:
+        cx, cy = cell(*inside[node])
+        col, row = int(cx), int(cy)
+        if 0 <= col < cols and 0 <= row < rows:
+            if pixels[col, row] in (MASK_BLOCKED, MASK_WATER):
+                for drow in range(-1, 2):
+                    for dcol in range(-1, 2):
+                        c2, r2 = col + dcol, row + drow
+                        if 0 <= c2 < cols and 0 <= r2 < rows and pixels[c2, r2] in (MASK_BLOCKED, MASK_WATER):
+                            pixels[c2, r2] = MASK_WALK
     # Story points and doors always get a small walkable pad so nothing is
     # ever placed where the player cannot stand.
     for place in places:

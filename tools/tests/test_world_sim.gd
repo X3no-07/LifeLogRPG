@@ -44,6 +44,10 @@ func make_data() -> RefCounted:
         d.adj[i + 1].append([i, m])
     d.adj[2].append([5, 120.0])
     d.adj[5].append([2, 120.0])
+    # Fantasy-only floating bridge from home corner to the den: a shorter route
+    # that only exists in the fantasy world.
+    d.fantasy_adj[0].append([5, 268.0])
+    d.fantasy_adj[5].append([0, 268.0])
     d.places = {
         "home": {"id": "home", "name": "家", "node": "n0", "x": 0.0, "y": 0.0},
         "junction": {"id": "junction", "name": "路口", "node": "n1", "x": 120.0, "y": 0.0},
@@ -85,6 +89,25 @@ func make_data() -> RefCounted:
 func new_sim(options: Dictionary = {}) -> RefCounted:
     var data = make_data()
     return WorldSim.create(data.district, data, options)
+
+
+func _signature(sim) -> String:
+    """Everything that must not depend on how the clock was advanced."""
+    var parts: Array = []
+    for npc in sim.state["npcs"]:
+        parts.append("%s|%.1f,%.1f|%s|%s" % [str(npc["id"]), float(npc["pos"][0]), float(npc["pos"][1]),
+            str(npc["state"]), str(npc["activity"])])
+    parts.append(JSON.stringify(sim.state["flags"]))
+    parts.append("core=%d,glow=%d" % [int(sim.state["inventory"].get("lamp_core", 0)),
+        int(sim.state["inventory"].get("afterglow", 0))])
+    var keys: Array = sim.state["settled"].keys()
+    keys.sort()
+    parts.append(",".join(keys))
+    var texts: Array = []
+    for entry in sim.state["log"]:
+        texts.append(str(entry["text"]))
+    parts.append("|".join(texts))
+    return "\n".join(parts)
 
 
 func _run() -> void:
@@ -197,6 +220,85 @@ func _run() -> void:
     var glow2 = sim.collect_afterglow("lamp0")
     check(bool(glow1["ok"]) and not bool(glow2["ok"]), "afterglow collected once")
     check(int(sim.state["inventory"]["afterglow"]) == 1, "one afterglow only")
+
+    print("== fantasy route, lamp core, indoor switch ==")
+    var route_sim = new_sim({})
+    var real_path: Array = route_sim.data.shortest_path(0, 5, WorldData.WORLD_REAL)
+    var fantasy_path: Array = route_sim.data.shortest_path(0, 5, WorldData.WORLD_FANTASY)
+    check(real_path == [0, 1, 2, 5], "reality walks the streets to the den: %s" % str(real_path))
+    check(fantasy_path == [0, 5], "fantasy crosses the floating bridge: %s" % str(fantasy_path))
+    check(route_sim.data.path_length(real_path) > route_sim.data.path_length(fantasy_path),
+          "fantasy crossing is shorter than the real detour")
+    # The lamp core comes from the fantasy den and is consumed exactly once.
+    var core_sim = new_sim({})
+    core_sim.advance(1015.0)
+    core_sim.switch_world(1)
+    var first_core = core_sim.take_lamp_core("den")
+    var second_core = core_sim.take_lamp_core("den")
+    check(bool(first_core["ok"]) and not bool(second_core["ok"]), "lamp core taken once")
+    check(int(core_sim.state["inventory"]["lamp_core"]) == 1, "one lamp core in the bag")
+    core_sim.switch_world(0)
+    var gave = core_sim.deliver_lamp_core()
+    check(bool(gave["ok"]), "lamp core delivered after switching back")
+    check(not bool(core_sim.deliver_lamp_core()["ok"]), "lamp core cannot be delivered twice")
+    core_sim.advance(2200.0)
+    check(str(core_sim.state["flags"]["screening"]) == "on_time", "core from fantasy lights the real screening")
+    check(bool(core_sim.state["flags"]["unique_light_photo"]), "camera catches the unique light")
+    check(bool(core_sim.state["flags"]["photo_gift_ready"]), "photo gift next day")
+    # Switching while indoors keeps the player indoors in the other world.
+    var indoor_sim = new_sim({})
+    indoor_sim.state["player"]["indoor"] = "home"
+    indoor_sim.switch_world(1)
+    check(int(indoor_sim.state["world"]) == 1 and str(indoor_sim.state["player"]["indoor"]) == "home",
+          "indoor switch keeps the room")
+
+    print("== four non-intervention modes ==")
+    var base = new_sim({})
+    base.advance(2200.0)
+    var base_sig: String = _signature(base)
+    # 1) walking around normally (quarter-minute ticks, player moving every tick)
+    var walk = new_sim({})
+    walk.state["player"]["indoor"] = ""
+    var wt := 960.0
+    var step_i := 0
+    while wt < 2200.0:
+        wt = minf(2200.0, wt + 0.25)
+        step_i += 1
+        walk.state["player"]["x"] = 100.0 + float(step_i % 40)
+        walk.state["player"]["y"] = 60.0 + float(step_i % 17)
+        walk.tick(0.25)
+    check(_signature(walk) == base_sig, "walking mode matches the baseline")
+    # 2) staying in the fantasy world the whole time
+    var away = new_sim({})
+    away.switch_world(1)
+    away.advance(2200.0)
+    check(_signature(away) == base_sig, "staying in fantasy matches the baseline")
+    check(int(away.state["world"]) == WorldData.WORLD_FANTASY, "player stayed in fantasy")
+    # 3) jumping time in one step (baseline already does this from the start)
+    var jump = new_sim({})
+    jump.advance(1500.0)
+    jump.advance(2200.0)
+    check(_signature(jump) == base_sig, "two-step jump matches the baseline")
+    # 4) saving mid-way and reopening
+    var saver = new_sim({})
+    saver.advance(1080.0)
+    var reopened = WorldSim.from_dict(JSON.parse_string(JSON.stringify(saver.to_dict())), saver.data)
+    reopened.advance(2200.0)
+    var reopened_sig: String = _signature(reopened)
+    if reopened_sig != base_sig:
+        var a_lines: PackedStringArray = base_sig.split("\n")
+        var b_lines: PackedStringArray = reopened_sig.split("\n")
+        for i in range(maxi(a_lines.size(), b_lines.size())):
+            var la := a_lines[i] if i < a_lines.size() else "<none>"
+            var lb := b_lines[i] if i < b_lines.size() else "<none>"
+            if la != lb:
+                print("    diff line %d\n      base: %s\n      reopened: %s" % [i, la.left(220), lb.left(220)])
+    check(reopened_sig == base_sig, "save and reopen matches the baseline")
+    var openings := 0
+    for line in base.narrative():
+        if str(line).contains("露天电影开场"):
+            openings += 1
+    check(openings == 1, "the screening settles exactly once")
 
     print("== save and load ==")
     # While the fixer is still walking to the plaza.

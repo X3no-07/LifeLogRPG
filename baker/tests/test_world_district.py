@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from baker.world_district import (
-    MASK_BLOCKED, MASK_BRIDGE, MASK_FANTASY, MASK_WALK, MASK_WATER,
+    MASK_BLOCKED, MASK_BRIDGE, MASK_FANTASY, MASK_PLAZA, MASK_WALK, MASK_WATER,
     DistrictError, build_district,
 )
 
@@ -282,6 +282,41 @@ def test_isolated_component_is_not_used_for_places(tmp_path):
     for place in district["places"]:
         assert place["node"] in nodes
         assert abs(place["x"]) <= 750 and abs(place["y"]) <= 750
+
+
+def test_dry_grid_still_gets_a_fantasy_shortcut(tmp_path):
+    osm = Osm()
+    grid_streets(osm)
+    district = pinned(tmp_path, osm)
+    bridges = district["fantasy"]["bridges"]
+    assert bridges, "a district without water still needs one fantasy-only route change"
+    bridge = bridges[0]
+    assert bridge["kind"] == "arcade"
+    # Real walking between the two ends is longer than the fantasy crossing.
+    nodes = {n["id"]: (n["x"], n["y"]) for n in district["graph"]["nodes"]}
+    a, b = nodes[bridge["a"]], nodes[bridge["b"]]
+    assert math.hypot(b[0] - a[0], b[1] - a[1]) < (bridge.get("detour_m") or 1e9)
+
+
+def test_invalid_water_polygon_does_not_break_generation(tmp_path):
+    osm = Osm()
+    grid_streets(osm)
+    # A self-intersecting "bowtie" water polygon: real OSM data contains these.
+    bowtie = [osm.node(-60, -40), osm.node(60, 40), osm.node(60, -40), osm.node(-60, 40)]
+    osm.way([*bowtie, bowtie[0]], natural="water", water="pond", name="畸形水池")
+    district = pinned(tmp_path, osm)
+    assert district["stats"]["nodes"] > 20
+    assert any(p["reachable_from_home"] for p in district["places"])
+
+
+def test_every_graph_node_has_walkable_ground(tmp_path):
+    osm = Osm()
+    river_streets(osm)
+    osm.way([osm.node(-500, 150), osm.node(500, 150)], waterway="river", name="测试河")
+    district = build(tmp_path, osm)
+    walkable = (MASK_WALK, MASK_PLAZA, MASK_BRIDGE)
+    for node in district["graph"]["nodes"]:
+        assert mask_at(district, tmp_path / "mask.png", node["x"], node["y"]) in walkable, node
 
 
 def test_district_json_round_trips(tmp_path):
